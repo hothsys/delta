@@ -1,0 +1,25 @@
+# Runs typecheck and the full unit test suite on every pull request and on pushes to main.
+# Advisory for now: it reports on every PR from day one, but becomes a required
+# branch-protection check only after a few green runs. That flip is The Boss's call.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
