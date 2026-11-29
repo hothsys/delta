@@ -146,6 +146,104 @@ describe("diffLines", () => {
     });
   });
 
+  describe("ignoreComments option", () => {
+    const opts = { ignoreComments: true, extension: "ts" };
+
+    it("classifies a comment-only edit as unimportant", () => {
+      const r = diffLines(["const x = 1; // old note"], ["const x = 1; // new note"], opts);
+      expect(kinds(r)).toEqual(["unimportant"]);
+      expect(r.stats).toMatchObject({ unimportantLines: 1, changeBlocks: 0 });
+    });
+
+    it("classifies a trailing-comment-only edit as unimportant", () => {
+      const r = diffLines(["const x = 1;"], ["const x = 1; // added"], opts);
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps a code-plus-comment edit important", () => {
+      const r = diffLines(["const x = 1; // note"], ["const x = 2; // note"], opts);
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it("keeps a mid-word # change important in yaml", () => {
+      const r = diffLines(["url: http://x#old"], ["url: http://x#new"], {
+        ignoreComments: true,
+        extension: "yaml",
+      });
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it("treats a spaced # change as unimportant in yaml", () => {
+      const r = diffLines(["url: http://x # old"], ["url: http://x # new"], {
+        ignoreComments: true,
+        extension: "yaml",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps a mid-word # change important in shell", () => {
+      const r = diffLines(["echo foo#old"], ["echo foo#new"], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it(`keeps $# and \${x#y} changes important in shell`, () => {
+      const r = diffLines(["echo $#", `echo \${x#y}`], ["echo $##", `echo \${x#z}`], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      // Both changed lines land in one modify block.
+      expect(kinds(r)).toEqual(["modify"]);
+      expect(span(r.blocks[0])).toEqual([0, 2, 0, 2]);
+    });
+
+    it("treats a spaced # change as unimportant in shell", () => {
+      const r = diffLines(["echo foo # old"], ["echo foo # new"], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps anywhere-# changes unimportant in python", () => {
+      const r = diffLines(["x = 1#old"], ["x = 1#new"], {
+        ignoreComments: true,
+        extension: "py",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("leaves a comment-only edit important when the option is off", () => {
+      const r = diffLines(["const x = 1; // old"], ["const x = 1; // new"]);
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it("does nothing for an unknown extension", () => {
+      const r = diffLines(["const x = 1; // old"], ["const x = 1; // new"], {
+        ignoreComments: true,
+        extension: "xyz",
+      });
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it("treats a comment-only line against a blank line as unimportant under exact whitespace", () => {
+      // Deliberate: stripping a comment-only line leaves an empty key, so it
+      // collides with a genuinely blank line.
+      const r = diffLines(["// note"], [""], opts);
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps a change inside a multi-line block comment important", () => {
+      // Multi-line block comments are out of scope for v1: lines inside a block
+      // keep their text, so they still count as important.
+      const r = diffLines(["/*", "old text", "*/"], ["/*", "new text", "*/"], opts);
+      expect(kinds(r)).toEqual(["equal", "modify", "equal"]);
+      expect(r.stats.unimportantLines).toBe(0);
+    });
+  });
+
   describe("manual alignment", () => {
     it("forces two different lines onto the same row", () => {
       const a = ["alpha", "beta", "gamma"];
