@@ -165,6 +165,56 @@ describe("diffLines", () => {
       expect(kinds(r)).toEqual(["modify"]);
     });
 
+    it("keeps a mid-word # change important in yaml", () => {
+      const r = diffLines(["url: http://x#old"], ["url: http://x#new"], {
+        ignoreComments: true,
+        extension: "yaml",
+      });
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it("treats a spaced # change as unimportant in yaml", () => {
+      const r = diffLines(["url: http://x # old"], ["url: http://x # new"], {
+        ignoreComments: true,
+        extension: "yaml",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps a mid-word # change important in shell", () => {
+      const r = diffLines(["echo foo#old"], ["echo foo#new"], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      expect(kinds(r)).toEqual(["modify"]);
+    });
+
+    it(`keeps $# and \${x#y} changes important in shell`, () => {
+      const r = diffLines(["echo $#", `echo \${x#y}`], ["echo $##", `echo \${x#z}`], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      // Both changed lines land in one modify block.
+      expect(kinds(r)).toEqual(["modify"]);
+      expect(span(r.blocks[0])).toEqual([0, 2, 0, 2]);
+    });
+
+    it("treats a spaced # change as unimportant in shell", () => {
+      const r = diffLines(["echo foo # old"], ["echo foo # new"], {
+        ignoreComments: true,
+        extension: "sh",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
+    it("keeps anywhere-# changes unimportant in python", () => {
+      const r = diffLines(["x = 1#old"], ["x = 1#new"], {
+        ignoreComments: true,
+        extension: "py",
+      });
+      expect(kinds(r)).toEqual(["unimportant"]);
+    });
+
     it("leaves a comment-only edit important when the option is off", () => {
       const r = diffLines(["const x = 1; // old"], ["const x = 1; // new"]);
       expect(kinds(r)).toEqual(["modify"]);

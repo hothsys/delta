@@ -13,16 +13,30 @@
  * either. It errs toward keeping text, never toward stripping code.
  */
 
+/** A marker that starts a comment running to the end of the line. */
+export interface LineCommentMarker {
+  /** The marker text, for example `//` or `#`. */
+  marker: string;
+  /**
+   * When true, the marker only starts a comment at the start of the line or
+   * after whitespace. This is for languages where `#` is literal mid-word:
+   * in yaml and the shell family, `url: http://x#old` and `echo foo#old`
+   * contain no comment, while `# note` and `url: http://x # note` do.
+   */
+  boundary?: boolean;
+}
+
 /** How comments look in one language. */
 export interface CommentSyntax {
   /** Markers that start a comment running to the end of the line. */
-  line?: readonly string[];
+  line?: readonly LineCommentMarker[];
   /** Delimiter pairs for block comments that start and end on the same line. */
   block?: readonly (readonly [string, string])[];
 }
 
-const SLASH: CommentSyntax = { line: ["//"], block: [["/*", "*/"]] };
-const HASH: CommentSyntax = { line: ["#"] };
+const SLASH: CommentSyntax = { line: [{ marker: "//" }], block: [["/*", "*/"]] };
+const HASH: CommentSyntax = { line: [{ marker: "#" }] };
+const HASH_BOUNDARY: CommentSyntax = { line: [{ marker: "#", boundary: true }] };
 const BLOCK_ONLY: CommentSyntax = { block: [["/*", "*/"]] };
 const MARKUP: CommentSyntax = { block: [["<!--", "-->"]] };
 
@@ -47,12 +61,12 @@ const BY_EXTENSION: Record<string, CommentSyntax> = {
   css: BLOCK_ONLY,
   py: HASH,
   rb: HASH,
-  sh: HASH,
-  bash: HASH,
-  zsh: HASH,
-  yaml: HASH,
-  yml: HASH,
   toml: HASH,
+  sh: HASH_BOUNDARY,
+  bash: HASH_BOUNDARY,
+  zsh: HASH_BOUNDARY,
+  yaml: HASH_BOUNDARY,
+  yml: HASH_BOUNDARY,
   xml: MARKUP,
   svg: MARKUP,
   xsd: MARKUP,
@@ -122,10 +136,12 @@ export function stripComments(line: string, syntax: CommentSyntax | null): strin
     }
     let isLineComment = false;
     for (const marker of lineMarkers) {
-      if (line.startsWith(marker, i)) {
-        isLineComment = true;
-        break;
-      }
+      if (!line.startsWith(marker.marker, i)) continue;
+      // A boundary marker only starts a comment at the start of the line or
+      // after whitespace, so a mid-word # in yaml or shell stays code.
+      if (marker.boundary && i > 0 && !/\s/.test(line[i - 1])) continue;
+      isLineComment = true;
+      break;
     }
     if (isLineComment) {
       // A line comment runs to the end of the line.

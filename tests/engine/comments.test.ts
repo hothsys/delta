@@ -10,6 +10,8 @@ const syntax = (ext: string): CommentSyntax => {
 
 const ts = syntax("ts");
 const py = syntax("py");
+const yaml = syntax("yaml");
+const sh = syntax("sh");
 const css = syntax("css");
 const scss = syntax("scss");
 const html = syntax("html");
@@ -18,24 +20,42 @@ const jsonc = syntax("jsonc");
 describe("commentSyntaxForExtension", () => {
   it("covers the // and block comment languages", () => {
     expect(commentSyntaxForExtension("ts")).toEqual({
-      line: ["//"],
+      line: [{ marker: "//" }],
       block: [["/*", "*/"]],
     });
     expect(commentSyntaxForExtension("jsonc")).toEqual({
-      line: ["//"],
+      line: [{ marker: "//" }],
       block: [["/*", "*/"]],
     });
   });
 
   it("covers the # family", () => {
-    expect(commentSyntaxForExtension("py")).toEqual({ line: ["#"] });
-    expect(commentSyntaxForExtension("toml")).toEqual({ line: ["#"] });
+    expect(commentSyntaxForExtension("py")).toEqual({ line: [{ marker: "#" }] });
+    expect(commentSyntaxForExtension("toml")).toEqual({ line: [{ marker: "#" }] });
+  });
+
+  it("gives yaml and shell a boundary # marker", () => {
+    expect(commentSyntaxForExtension("yaml")).toEqual({
+      line: [{ marker: "#", boundary: true }],
+    });
+    expect(commentSyntaxForExtension("yml")).toEqual({
+      line: [{ marker: "#", boundary: true }],
+    });
+    expect(commentSyntaxForExtension("sh")).toEqual({
+      line: [{ marker: "#", boundary: true }],
+    });
+    expect(commentSyntaxForExtension("bash")).toEqual({
+      line: [{ marker: "#", boundary: true }],
+    });
+    expect(commentSyntaxForExtension("zsh")).toEqual({
+      line: [{ marker: "#", boundary: true }],
+    });
   });
 
   it("gives plain css block comments only, no //", () => {
     expect(commentSyntaxForExtension("css")).toEqual({ block: [["/*", "*/"]] });
     expect(commentSyntaxForExtension("scss")).toEqual({
-      line: ["//"],
+      line: [{ marker: "//" }],
       block: [["/*", "*/"]],
     });
   });
@@ -66,6 +86,33 @@ describe("stripComments", () => {
 
   it("strips a # comment", () => {
     expect(stripComments("x = 1  # note", py)).toBe("x = 1");
+  });
+
+  it("keeps a mid-word # in yaml, where it is literal", () => {
+    expect(stripComments("url: http://x#old", yaml)).toBe("url: http://x#old");
+    expect(stripComments("url: http://x#old  ", yaml)).toBe("url: http://x#old  ");
+  });
+
+  it("strips a yaml # comment at line start or after whitespace", () => {
+    expect(stripComments("# note", yaml)).toBe("");
+    expect(stripComments("  # indented note", yaml)).toBe("");
+    expect(stripComments("url: http://x # note", yaml)).toBe("url: http://x");
+    expect(stripComments("url: http://x\t# note", yaml)).toBe("url: http://x");
+  });
+
+  it("keeps a mid-word # in shell, where it is literal", () => {
+    expect(stripComments("echo foo#old", sh)).toBe("echo foo#old");
+    expect(stripComments("echo $#", sh)).toBe("echo $#");
+    expect(stripComments(`echo \${x#y}`, sh)).toBe(`echo \${x#y}`);
+  });
+
+  it("strips a shell # comment at line start or after whitespace", () => {
+    expect(stripComments("# note", sh)).toBe("");
+    expect(stripComments("echo foo # note", sh)).toBe("echo foo");
+  });
+
+  it("keeps anywhere-# in python, where # starts a comment anywhere", () => {
+    expect(stripComments("x = 1#note", py)).toBe("x = 1");
   });
 
   it("removes a same-line block comment", () => {

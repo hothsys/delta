@@ -126,7 +126,7 @@ export function CompareOptions(props: CompareOptionsProps) {
             </span>
             Ignore case
           </button>
-          <div className="options-separator" role="separator" />
+          <hr className="options-separator" />
           <div className="options-heading" role="presentation">
             Comments
           </div>
