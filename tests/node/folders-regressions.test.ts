@@ -29,7 +29,8 @@ afterAll(() =>
 
 // Bugs found in review, kept fixed.
 describe("folder comparison regressions", () => {
-  it("never reports an unreadable folder as the same", async () => {
+  // chmod 0o000 makes nothing unreadable on Windows, so the fixture only works on POSIX.
+  it.skipIf(process.platform === "win32")("never reports an unreadable folder as the same", async () => {
     const [l, r] = [dir("u", "L", "sub"), dir("u", "R", "sub")];
     writeFileSync(join(l, "x"), "1");
     writeFileSync(join(r, "x"), "1");
@@ -45,7 +46,7 @@ describe("folder comparison regressions", () => {
     expect(res.root.status).toBe("different");
   });
 
-  it("marks an unreadable file instead of failing the whole comparison", async () => {
+  it.skipIf(process.platform === "win32")("marks an unreadable file instead of failing the whole comparison", async () => {
     const [l, r] = [dir("f", "L"), dir("f", "R")];
     writeFileSync(join(l, "a.txt"), "same size");
     writeFileSync(join(r, "a.txt"), "same size");
