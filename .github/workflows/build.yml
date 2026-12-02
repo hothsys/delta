@@ -1,10 +1,13 @@
 # Builds installers for macOS, Windows and Linux on their native runners.
-# Runs on version tags (v1.2.3) and on demand; installers are attached as workflow artifacts.
+# Thin caller: the job body lives in hothsys/.github (reusable-build-electron.yml).
+# Runs on pushes to main, on tags (bare, no prefix required) and on demand;
+# installers are attached as workflow artifacts kept for 14 days.
 name: Build
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    tags: ['**']
   workflow_dispatch:
 
 # Building needs nothing more than reading the repository.
@@ -17,23 +20,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run dist -- --publish never
-      - uses: actions/upload-artifact@v7
-        with:
-          name: delta-${{ matrix.os }}
-          path: |
-            dist/installers/*.dmg
-            dist/installers/*.zip
-            dist/installers/*.exe
-            dist/installers/*.AppImage
-          if-no-files-found: error
+    uses: hothsys/.github/.github/workflows/reusable-build-electron.yml@main
+    with:
+      runs-on: ${{ matrix.os }}
+      artifact-name: delta-${{ matrix.os }}
+      artifact-path: |
+        dist/installers/*.dmg
+        dist/installers/*.zip
+        dist/installers/*.exe
+        dist/installers/*.AppImage
+    permissions:
+      contents: read
