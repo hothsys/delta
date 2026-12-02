@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '32 6 * * *'  # daily, staggered across repos
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
 jobs:
   audit:
     uses: hothsys/.github/.github/workflows/reusable-security-audit.yml@v2
