@@ -145,7 +145,8 @@ describe("compare modes", () => {
 });
 
 describe("progress, cancellation and the same-file shortcut", () => {
-  it("recognises a folder compared with itself without reading file contents", async () => {
+  // The same-file shortcut trusts dev:ino, which Windows cannot provide, so it stays off there.
+  it.skipIf(process.platform === "win32")("recognises a folder compared with itself without reading file contents", async () => {
     writeFileSync(join(left, "large.bin"), Buffer.alloc(64 * 1024 * 1024, 3));
     let final = { bytesRead: -1, filesCompared: 0 };
     const r = await compareFolders(left, left, "contents", { onProgress: (p) => (final = p) });
