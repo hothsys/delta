@@ -26,7 +26,8 @@ describe("saving and recents regressions", () => {
       ok: true,
     });
     expect(readFileSync(f, "utf8")).toBe("new\n");
-    expect(statSync(f).mode & 0o777).toBe(0o750);
+    // Windows runners always report 0o666; POSIX modes only exist elsewhere.
+    if (process.platform !== "win32") expect(statSync(f).mode & 0o777).toBe(0o750);
     expect(readdirSync(base).filter((n) => n.includes("delta-tmp"))).toEqual([]);
   });
 
@@ -51,6 +52,6 @@ describe("saving and recents regressions", () => {
       Array.from({ length: 10 }, (_, i) => store.remember("files", `/l${i}`, `/r${i}`, i)),
     );
     expect((await store.list()).length).toBe(10);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 });
