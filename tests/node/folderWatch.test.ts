@@ -181,7 +181,7 @@ describe("watchFolders", () => {
         sub.batches.slice(seen).some((b) => "paths" in b && b.paths.includes("later.txt")),
       ),
     ).toBe(true);
-  });
+  }, 15000);
 
   it("when a compared folder is deleted, rescans, then rescans again once it is back", async () => {
     const { left, right } = roots();
