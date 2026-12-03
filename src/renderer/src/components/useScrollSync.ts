@@ -3,12 +3,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import type { Side } from "../model/rowModel";
-import { BAND_ROWS, BAND_WIDTH, ROW_HEIGHT } from "./layout";
 import type { GutterHandle } from "./Gutter";
+import { BAND_ROWS, BAND_WIDTH, ROW_HEIGHT } from "./layout";
 import type { OverviewHandle } from "./Overview";
 
 /** Wheel steps at least this many pixels (a mouse wheel's clicks, not a trackpad) are eased. */
@@ -45,7 +46,10 @@ export interface ScrollSync {
  * identical and syncing is a matter of copying scroll offsets.
  */
 export function useScrollSync(restoreScroll: { current: number | null }): ScrollSync {
-  const refs = { a: useRef<HTMLDivElement>(null), b: useRef<HTMLDivElement>(null) };
+  const refA = useRef<HTMLDivElement>(null);
+  const refB = useRef<HTMLDivElement>(null);
+  /** One stable record for both pane refs, so effects and callbacks can depend on it. */
+  const refs = useMemo(() => ({ a: refA, b: refB }), []);
   const rootRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<GutterHandle>(null);
   const overviewRef = useRef<OverviewHandle>(null);
@@ -65,7 +69,7 @@ export function useScrollSync(restoreScroll: { current: number | null }): Scroll
     ro.observe(a);
     ro.observe(b);
     return () => ro.disconnect();
-  }, []);
+  }, [refs]);
 
   // The pane the user last interacted with leads; the other follows. Programmatic scrolls and
   // layout clamps also fire scroll events, possibly in the same frame as the user's next scroll,
@@ -79,13 +83,13 @@ export function useScrollSync(restoreScroll: { current: number | null }): Scroll
   };
 
   /** Brings the gutter, overview and rendered band up to date with the leading pane. */
-  const syncDecorations = (leadEl: HTMLDivElement) => {
+  const syncDecorations = useCallback((leadEl: HTMLDivElement) => {
     // Cheap canvas updates every time, so nothing lags; React only re-renders on a new band.
     gutterRef.current?.draw(leadEl.scrollTop);
     overviewRef.current?.setViewport(leadEl.scrollTop, leadEl.clientHeight);
     setBand(Math.floor(leadEl.scrollTop / (BAND_ROWS * ROW_HEIGHT)));
     setHBand(Math.floor(leadEl.scrollLeft / BAND_WIDTH));
-  };
+  }, []);
 
   // Scrollbar drags, keyboard scrolling and caret moves scroll one pane; the other follows here.
   // A scroll the app didn't make (a scrollbar drag, keyboard scrolling) on the follower makes
@@ -129,12 +133,15 @@ export function useScrollSync(restoreScroll: { current: number | null }): Scroll
   const wheel = useRef({ top: 0, left: 0, targetTop: 0, targetLeft: 0, frame: 0 });
   /** Offsets the app last set on each pane, so its own scrolls can be told from the user's. */
   const expected = useRef<Record<Side, { top: number; left: number } | null>>({ a: null, b: null });
-  const setScroll = (el: HTMLDivElement, top: number, left: number) => {
-    const side: Side = el === refs.a.current ? "a" : "b";
-    el.scrollTop = top;
-    el.scrollLeft = left;
-    expected.current[side] = { top: el.scrollTop, left: el.scrollLeft };
-  };
+  const setScroll = useCallback(
+    (el: HTMLDivElement, top: number, left: number) => {
+      const side: Side = el === refs.a.current ? "a" : "b";
+      el.scrollTop = top;
+      el.scrollLeft = left;
+      expected.current[side] = { top: el.scrollTop, left: el.scrollLeft };
+    },
+    [refs],
+  );
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -193,29 +200,35 @@ export function useScrollSync(restoreScroll: { current: number | null }): Scroll
       root.removeEventListener("wheel", onWheel);
       cancelAnimationFrame(wheel.current.frame);
     };
-  }, []);
+  }, [refs, setScroll, syncDecorations]);
 
-  const getScrollTop = useCallback(() => refs[leader.current].current?.scrollTop ?? 0, []);
+  const getScrollTop = useCallback(() => refs[leader.current].current?.scrollTop ?? 0, [refs]);
   const getViewport = useCallback(
     () => ({ scrollTop: getScrollTop(), height: refs.b.current?.clientHeight ?? 0 }),
-    [getScrollTop],
+    [getScrollTop, refs],
   );
   // Programmatic scrolls move both panes at once, so there is nothing for the follower to catch up on.
-  const scrollTo = useCallback((top: number) => {
-    for (const ref of [refs.a, refs.b])
-      if (ref.current) setScroll(ref.current, top, ref.current.scrollLeft);
-  }, []);
-  const scrollLeftTo = (left: number) => {
-    for (const ref of [refs.a, refs.b])
-      if (ref.current) setScroll(ref.current, ref.current.scrollTop, left);
-  };
+  const scrollTo = useCallback(
+    (top: number) => {
+      for (const ref of [refs.a, refs.b])
+        if (ref.current) setScroll(ref.current, top, ref.current.scrollLeft);
+    },
+    [refs, setScroll],
+  );
+  const scrollLeftTo = useCallback(
+    (left: number) => {
+      for (const ref of [refs.a, refs.b])
+        if (ref.current) setScroll(ref.current, ref.current.scrollTop, left);
+    },
+    [refs, setScroll],
+  );
 
   // A scroll offset to apply once on mount (after a reload), then cleared.
   useLayoutEffect(() => {
     const top = restoreScroll.current;
     restoreScroll.current = null;
     if (top) scrollTo(top);
-  }, []);
+  }, [restoreScroll, scrollTo]);
 
   return {
     refs,
