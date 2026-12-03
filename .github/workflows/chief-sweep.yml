@@ -6,16 +6,25 @@ on:
     - cron: "7 * * * *"
     - cron: "0 12 * * *"      # 12:00 UTC, morning in New York
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "sweep = hourly nudges, digest = Factory Digest section"
+        required: true
+        default: sweep
+        type: choice
+        options:
+          - sweep
+          - digest
 
 jobs:
   sweep:
-    if: github.event.schedule == '7 * * * *' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '7 * * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'sweep')
     uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
     with:
       mode: sweep
     secrets: inherit
   digest:
-    if: github.event.schedule == '0 12 * * *'
+    if: github.event.schedule == '0 12 * * *' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'digest')
     uses: hothsys/.github/.github/workflows/reusable-chief-sweep.yml@v2
     with:
       mode: digest
