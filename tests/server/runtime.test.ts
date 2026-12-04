@@ -32,8 +32,7 @@ afterAll(() => {
 describe("runtime file", () => {
   it("is written readable only by the user, and read back for its port", () => {
     writeRuntime(dir, { pid: 1234, port: 7001, token: "t" });
-    if (process.platform !== "win32")
-      expect(statSync(runtimeFile(dir, 7001)).mode & 0o777).toBe(0o600);
+    expect(statSync(runtimeFile(dir, 7001)).mode & 0o777).toBe(0o600);
     expect(readRuntime(dir, 7001)).toEqual({ pid: 1234, port: 7001, token: "t" });
     expect(readRuntime(dir, 7002)).toBeNull();
     writeFileSync(runtimeFile(dir, 7003), "not json");

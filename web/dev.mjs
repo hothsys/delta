@@ -16,12 +16,7 @@ import { createServer } from "vite";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.DELTA_DEV_PORT ?? 5911);
-const dataDir =
-  process.platform === "darwin"
-    ? join(homedir(), "Library", "Application Support", "Delta")
-    : process.platform === "win32"
-      ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Delta")
-      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Delta");
+const dataDir = join(homedir(), "Library", "Application Support", "Delta");
 const runtime = () => JSON.parse(readFileSync(join(dataDir, `server-${port}.json`), "utf8"));
 const token = () => runtime().token;
 

@@ -5,28 +5,9 @@ import { describe, expect, it } from "vitest";
 import { describePath, MAX_RECENTS, RecentStore, volumeOf } from "../../src/node/recents";
 
 describe("volumeOf", () => {
-  it("recognises external drives on each platform", () => {
-    expect(volumeOf("/Volumes/Backup/photos", "darwin")).toEqual({
-      name: "Backup",
-      root: "/Volumes/Backup",
-    });
-    expect(volumeOf("/Users/me/photos", "darwin")).toBeNull();
-    expect(volumeOf("D:\\photos", "win32", "C:")).toEqual({ name: "D:", root: "D:\\" });
-    expect(volumeOf("c:\\Users\\me", "win32", "C:")).toBeNull();
-    expect(volumeOf("\\\\nas\\share\\photos", "win32", "C:")).toEqual({
-      name: "\\\\nas\\share",
-      root: "\\\\nas\\share\\",
-    });
-    expect(volumeOf("/media/me/USB/photos", "linux")).toEqual({
-      name: "USB",
-      root: "/media/me/USB",
-    });
-    expect(volumeOf("/run/media/me/USB", "linux")).toEqual({
-      name: "USB",
-      root: "/run/media/me/USB",
-    });
-    expect(volumeOf("/mnt/data/x", "linux")).toEqual({ name: "data", root: "/mnt/data" });
-    expect(volumeOf("/home/me", "linux")).toBeNull();
+  it("recognises external drives under /Volumes", () => {
+    expect(volumeOf("/Volumes/Backup/photos")).toEqual({ name: "Backup", root: "/Volumes/Backup" });
+    expect(volumeOf("/Users/me/photos")).toBeNull();
   });
 });
 
@@ -45,7 +26,7 @@ describe("describePath", () => {
   });
 
   it("reports a path on a disconnected drive as unmounted", async () => {
-    expect(await describePath("/Volumes/DeltaNoSuchDrive/x", "dir", "darwin")).toEqual({
+    expect(await describePath("/Volumes/DeltaNoSuchDrive/x", "dir")).toEqual({
       path: "/Volumes/DeltaNoSuchDrive/x",
       state: "unmounted",
       volume: "DeltaNoSuchDrive",

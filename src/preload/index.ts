@@ -8,7 +8,7 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, handler);
 }
 
-const sep = process.platform === "win32" ? "\\" : "/";
+const sep = "/";
 
 const api: DeltaApi = {
   capabilities: { nativeDialogs: true, nativeMenu: true },

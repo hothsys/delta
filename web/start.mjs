@@ -41,12 +41,7 @@ const SOURCES = [
   "web/vite.config.ts",
 ];
 /** Delta's logs folder: the same one the server and the desktop app use. */
-const LOGS =
-  process.platform === "darwin"
-    ? join(homedir(), "Library", "Logs", "Delta")
-    : process.platform === "win32"
-      ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Delta", "logs")
-      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Delta", "logs");
+const LOGS = join(homedir(), "Library", "Logs", "Delta");
 const LOG = join(LOGS, "start.log");
 /** start.log is small: past this it becomes start.log.1 (replacing the previous one). */
 const LOG_MAX_BYTES = 1024 * 1024;
@@ -93,11 +88,10 @@ if (major < MIN_NODE[0] || (major === MIN_NODE[0] && minor < MIN_NODE[1])) {
 function npm(args, { show = false, env = process.env } = {}) {
   const command = `npm ${args.join(" ")}`;
   return new Promise((resolve) => {
-    const child = spawn(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+    const child = spawn("npm", args, {
       cwd: ROOT,
       env,
       stdio: show ? "inherit" : ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
     });
     let output = "";
     child.stdout?.on("data", (d) => (output += d));
