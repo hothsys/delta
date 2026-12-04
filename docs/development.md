@@ -21,7 +21,7 @@ npm run web:dev    # the browser version with hot reload
 | `npm run dist:mac` | Build the macOS installer |
 | `npm run clean` | Delete `dist/` (builds and installers); everything in it can be rebuilt |
 
-Installers are configured in `desktop/electron-builder.yml`; they're unsigned unless you add code-signing credentials there (or `CSC_LINK` / `CSC_KEY_PASSWORD` in CI). The GitHub Actions workflow (`.github/workflows/build.yml`) builds all three platforms on version tags.
+Installers are configured in `desktop/electron-builder.yml`; they're unsigned unless you add code-signing credentials there (or `CSC_LINK` / `CSC_KEY_PASSWORD` in CI). The GitHub Actions workflow (`.github/workflows/build.yml`) builds the macOS installer on version tags.
 
 ## Project structure
 
