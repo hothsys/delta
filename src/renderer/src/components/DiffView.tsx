@@ -9,7 +9,6 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,7 +23,6 @@ import {
 import { log } from "../log";
 import type { FileDetails } from "../model/fileDetails";
 import { mergeOp } from "../model/merge";
-import { scrollTopForRow } from "../model/overview";
 import { splitPath, tildePath } from "../model/paths";
 import { maxColumns, RowKind, type RowModel, type Side } from "../model/rowModel";
 import {
@@ -37,7 +35,6 @@ import {
   isCaret,
   ordered,
   type Pos,
-  replaceRange,
   type Selection,
   textInRange,
   transformPos,
@@ -67,6 +64,7 @@ import { Overview } from "./Overview";
 import { Pane } from "./Pane";
 import { ratioAt, useSplit } from "./split";
 import { useScrollSync } from "./useScrollSync";
+import { type UndoResult, useSelectionEditing } from "./useSelectionEditing";
 
 /** Commands the app forwards from the menu. */
 export interface DiffViewHandle {
@@ -128,13 +126,6 @@ interface DiffViewProps {
   onLandedChange?: (position: { index: number; total: number } | null) => void;
 }
 
-/** What undo and redo did: the side and edit they applied, and the selection they remembered. */
-interface UndoResult {
-  side: Side;
-  selection: Selection;
-  op: EditOp;
-}
-
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 /** Presses closer together than this (and within a few pixels) count as a double or triple click. */
 const MULTI_CLICK_MS = 400;
@@ -165,7 +156,6 @@ export function DiffView(props: DiffViewProps) {
     scrollLeftTo,
   } = useScrollSync(props.restoreScroll);
   const [split, setSplit] = useSplit("delta.split.files");
-  const inputs = { a: useRef<HTMLTextAreaElement>(null), b: useRef<HTMLTextAreaElement>(null) };
 
   // Lines are edited in place, so the versions are what tell memos that the text changed.
   const versions = `${docs.a.version}:${docs.b.version}`;
@@ -204,219 +194,52 @@ export function DiffView(props: DiffViewProps) {
     [rows, docs, whitespace, ignoreCase, intraCache],
   );
 
-  // ---- Editing state ---------------------------------------------------------------------
-
-  const [selections, setSelections] = useState<Record<Side, Selection>>({
-    a: caretAt({ line: 0, col: 0 }),
-    b: caretAt({ line: 0, col: 0 }),
+  // ---- Selection and editing ---------------------------------------------------------------
+  // The caret, the selections and text editing live in useSelectionEditing; what stays here
+  // (keyboard, pointer, clipboard, merge) reads the caret through selOf, read-only.
+  const {
+    inputs,
+    active,
+    setActive,
+    focused,
+    focusPane,
+    blurPane,
+    selOf,
+    select,
+    selectAll,
+    rowOfLine,
+    goalColumn,
+    composing,
+    insert,
+    deleteTo,
+    undoRedo,
+    goToDifference,
+    landedRows,
+  } = useSelectionEditing({
+    docs,
+    rows,
+    blocks,
+    readOnly: props.readOnly,
+    onEdit,
+    onUndo: props.onUndo,
+    onUndoSide: props.onUndoSide,
+    onRedo: props.onRedo,
+    onLandedChange: props.onLandedChange,
+    scroll: { refs, setLeader, scrollTo, scrollLeftTo },
+    textLeft,
+    charWidth: cw,
   });
-  const [active, setActive] = useState<Side>("a");
-  const [focused, setFocused] = useState(false);
-  /** Display column that vertical movement tries to keep, like any text editor. */
-  const goalColumn = useRef<number | null>(null);
-  const reveal = useRef(false);
-  const composing = useRef(false);
-  /** Where the last F7/Shift+F7 put the caret, and the row of the change it went to. */
-  const lastJump = useRef<{ side: Side; line: number; row: number } | null>(null);
-
-  // Selections can point past the end after edits elsewhere; always read them clamped.
-  const selOf = (side: Side): Selection => {
-    const lines = linesOf(side);
-    const s = selections[side];
-    return { anchor: clampPos(lines, s.anchor), head: clampPos(lines, s.head) };
-  };
-
-  const select = (
-    side: Side,
-    s: Selection,
-    opts: { reveal?: boolean; keepGoal?: boolean } = {},
-  ) => {
-    if (!opts.keepGoal) goalColumn.current = null;
-    if (opts.reveal) reveal.current = true;
-    setSelections((prev) => ({ ...prev, [side]: s }));
-  };
-
-  const rowOfLine = (side: Side, line: number): number => {
-    const inv = side === "a" ? rows.aRow : rows.bRow;
-    return inv.length ? inv[Math.min(line, inv.length - 1)] : 0;
-  };
-
-  // Scroll the caret into view after keyboard moves and edits.
-  useLayoutEffect(() => {
-    if (!reveal.current) return;
-    reveal.current = false;
-    const el = refs[active].current;
-    if (!el) return;
-    const head = selOf(active).head;
-    setLeader(active);
-    const top = rowOfLine(active, head.line) * ROW_HEIGHT;
-    if (top < el.scrollTop) scrollTo(top);
-    else if (top + ROW_HEIGHT > el.scrollTop + el.clientHeight)
-      scrollTo(top + ROW_HEIGHT - el.clientHeight);
-    const x = textLeft + visualColumn(linesOf(active)[head.line] ?? "", head.col, TAB_SIZE) * cw;
-    const margin = 4 * cw;
-    if (x < el.scrollLeft + textLeft) scrollLeftTo(Math.max(0, x - textLeft - margin));
-    else if (x > el.scrollLeft + el.clientWidth - margin) scrollLeftTo(x - el.clientWidth + margin);
-  });
-
-  /** Replaces the active side's selection with `text`. */
-  const insert = (text: string, group?: string) => {
-    if (props.readOnly) return;
-    const side = active;
-    const lines = linesOf(side);
-    const before = selOf(side);
-    const [from, to] = ordered(before);
-    const { op, end } = replaceRange(lines, from, to, text);
-    const after = caretAt(end);
-    onEdit(side, op, { before, after, group });
-    select(side, after, { reveal: true });
-  };
-
-  /** Deletes the selection, or the text between the caret and `target` when there is none. */
-  const deleteTo = (target: (head: Pos, lines: readonly string[]) => Pos, group: string) => {
-    if (props.readOnly) return;
-    const side = active;
-    const lines = linesOf(side);
-    const before = selOf(side);
-    if (!isCaret(before)) return insert("", group);
-    const t = clampPos(lines, target(before.head, lines));
-    if (t.line === before.head.line && t.col === before.head.col) return;
-    const [from, to] = ordered({ anchor: before.head, head: t });
-    const { op, end } = replaceRange(lines, from, to, "");
-    const after = caretAt(end);
-    onEdit(side, op, { before, after, group });
-    select(side, after, { reveal: true });
-  };
-
-  const undoRedo = (which: "undo" | "redo" | Side) => {
-    if (props.readOnly) return;
-    const r =
-      which === "undo"
-        ? props.onUndo()
-        : which === "redo"
-          ? props.onRedo()
-          : props.onUndoSide(which);
-    const what =
-      which === "redo"
-        ? "Redo"
-        : which === "undo"
-          ? "Undo"
-          : `Undo on the ${which === "a" ? "left" : "right"}`;
-    if (!r) return log.debug("edit", `${what}: nothing to ${which === "redo" ? "redo" : "undo"}`);
-    log.info("edit", what, { side: r.side === "a" ? "left" : "right", line: r.op.start + 1 });
-    setActive(r.side);
-    inputs[r.side].current?.focus({ preventScroll: true });
-    // Show where the change happened. The remembered selection is right for typing, but for a
-    // merge it is wherever the caret happened to be on that side (often line 1), so it is only
-    // used when it lies within the changed lines. Revealing scrolls only if that spot is off-screen.
-    const first = r.op.start;
-    const last = r.op.start + Math.max(0, r.op.inserted.length - 1);
-    const head = r.selection.head.line;
-    select(r.side, head >= first && head <= last ? r.selection : caretAt({ line: first, col: 0 }), {
-      reveal: true,
-    });
-  };
-
-  /** Jumps to the next or previous change block relative to the caret on the active side. */
-  const goToDifference = (direction: 1 | -1) => {
-    const side = active;
-    const index = side === "a" ? rows.a : rows.b;
-    const caretLine = selOf(side).head.line;
-    // Still where the last jump put the caret: measure from that block, not the caret's row
-    // (on the side without lines in the block, the caret sits on the line after it, and
-    // stepping back would find the same block again).
-    const nav = lastJump.current;
-    const caretRow =
-      nav && nav.side === side && nav.line === caretLine && nav.row < rows.count
-        ? nav.row
-        : linesOf(side).length
-          ? rowOfLine(side, caretLine)
-          : 0;
-    const isChange = (i: number) => blocks[i].kind !== "equal" && blocks[i].kind !== "unimportant";
-    let target = -1;
-    if (direction === 1) {
-      for (let i = 0; i < blocks.length && target < 0; i++)
-        if (isChange(i) && rows.blockStart[i] > caretRow) target = i;
-    } else {
-      for (let i = blocks.length - 1; i >= 0 && target < 0; i--) {
-        const end = i + 1 < blocks.length ? rows.blockStart[i + 1] : rows.count;
-        if (isChange(i) && end <= caretRow) target = i;
-      }
-    }
-    if (target < 0)
-      return log.debug("view", `No ${direction === 1 ? "next" : "previous"} difference`);
-    log.info("view", direction === 1 ? "Next difference" : "Previous difference", {
-      block: target,
-    });
-    const startRow = rows.blockStart[target];
-    // Put the caret on the block's first line on this side, or where its lines would go.
-    let r = startRow;
-    while (r < rows.count && index[r] < 0) r++;
-    const line = r < rows.count ? index[r] : Math.max(0, linesOf(side).length - 1);
-    select(side, caretAt({ line, col: 0 }));
-    lastJump.current = { side, line, row: startRow };
-    setLanded((prev) => ({ block: target, side, line, flash: (prev?.flash ?? 0) + 1 }));
-    const el = refs[side].current;
-    if (el) scrollTo(scrollTopForRow(startRow, ROW_HEIGHT, el.clientHeight, rows.count, 1 / 3));
-    scrollLeftTo(0);
-  };
 
   useImperativeHandle(props.handleRef, () => ({
     undo: () => undoRedo("undo"),
     redo: () => undoRedo("redo"),
-    selectAll: () => {
-      const lines = linesOf(active);
-      const last = Math.max(0, lines.length - 1);
-      select(active, {
-        anchor: { line: 0, col: 0 },
-        head: clampPos(lines, { line: last, col: Infinity }),
-      });
-    },
+    selectAll,
     goToDifference,
     activeSide: () => active,
     scrollTop: getScrollTop,
   }));
 
   /** The merge button being hovered or focused, previewed in both panes. */
-  /**
-   * The difference F7 or the toolbar arrows moved to, outlined in both panes (with a flash on
-   * arrival) so it's obvious where it is. It stays while the caret is where the jump put it;
-   * clicking elsewhere, typing or a re-diff clears it. `flash` restarts the animation.
-   */
-  const [landed, setLanded] = useState<{
-    block: number;
-    side: Side;
-    line: number;
-    flash: number;
-  } | null>(null);
-  useEffect(() => setLanded(null), [blocks]);
-  const landedHere =
-    landed &&
-    blocks[landed.block] &&
-    selOf(landed.side).head.line === landed.line &&
-    isCaret(selOf(landed.side))
-      ? landed
-      : null;
-  const landedRows = landedHere && {
-    first: rows.blockStart[landedHere.block],
-    last: landedHere.block + 1 < blocks.length ? rows.blockStart[landedHere.block + 1] : rows.count,
-    flash: landedHere.flash,
-  };
-  const landedIndex = landedHere
-    ? blocks
-        .slice(0, landedHere.block + 1)
-        .filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length
-    : 0;
-  const changeCount = useMemo(
-    () => blocks.filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length,
-    [blocks],
-  );
-  const { onLandedChange } = props;
-  useEffect(
-    () => onLandedChange?.(landedHere ? { index: landedIndex, total: changeCount } : null),
-    [landedIndex, changeCount, !!landedHere, onLandedChange],
-  );
-  useEffect(() => () => onLandedChange?.(null), [onLandedChange]);
 
   const [mergePreview, setMergePreview] = useState<{ block: number; from: Side } | null>(null);
   useEffect(() => setMergePreview(null), [blocks]);
@@ -865,11 +688,8 @@ export function DiffView(props: DiffViewProps) {
           onCopy: onCopy(side),
           onCut: onCut(side),
           onPaste,
-          onFocus: () => {
-            setActive(side);
-            setFocused(true);
-          },
-          onBlur: () => setFocused(false),
+          onFocus: () => focusPane(side),
+          onBlur: blurPane,
         }}
       />
     );
