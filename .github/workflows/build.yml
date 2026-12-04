@@ -1,4 +1,4 @@
-# Builds installers for macOS, Windows and Linux on their native runners.
+# Builds installers for macOS on its native runner.
 # Thin caller: the job body lives in hothsys/.github (reusable-build-electron.yml).
 # Runs on pushes to main, on tags (bare, no prefix required) and on demand;
 # installers are attached as workflow artifacts kept for 14 days.
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest]
     uses: hothsys/.github/.github/workflows/reusable-build-electron.yml@main
     with:
       runs-on: ${{ matrix.os }}
@@ -27,7 +27,5 @@ jobs:
       artifact-path: |
         dist/installers/*.dmg
         dist/installers/*.zip
-        dist/installers/*.exe
-        dist/installers/*.AppImage
     permissions:
       contents: read

@@ -1,4 +1,4 @@
-# Packaging for macOS, Windows and Linux. `npm run dist` builds for the current platform;
+# Packaging for macOS. `npm run dist` builds for the current platform;
 # installers go to dist/installers/. Builds are unsigned unless signing credentials are configured.
 # Paths are relative to the project folder; icon.png next to this file is the app icon.
 appId: dev.delta.diff
@@ -35,14 +35,3 @@ mac:
   # Only notarization (which needs a Developer ID) requires the hardened runtime; with ad-hoc
   # signing it would block the app's own libraries from loading.
   hardenedRuntime: false
-win:
-  target:
-    - nsis
-    - portable
-nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
-linux:
-  target:
-    - AppImage
-  category: Development

@@ -18,7 +18,7 @@ npm run web:dev    # the browser version with hot reload
 | `npm start` | Build and run the desktop app |
 | `npm run web` | Run the browser version (same as `start.command`) |
 | `npm run dist` | Build installers for your platform into `dist/installers/` |
-| `npm run dist:mac` / `dist:win` / `dist:linux` | Build installers for a specific platform |
+| `npm run dist:mac` | Build the macOS installer |
 | `npm run clean` | Delete `dist/` (builds and installers); everything in it can be rebuilt |
 
 Installers are configured in `desktop/electron-builder.yml`; they're unsigned unless you add code-signing credentials there (or `CSC_LINK` / `CSC_KEY_PASSWORD` in CI). The GitHub Actions workflow (`.github/workflows/build.yml`) builds all three platforms on version tags.
@@ -36,9 +36,8 @@ src/          the source code
   shared/       types and the menu definition used everywhere
 tests/        unit tests, and e2e/ (end-to-end checks of the browser version)
 desktop/      how the desktop installers are built (electron-builder.yml, app icon)
-web/          the browser version's start script (start.mjs, run by start.command and
-              start.cmd), its server build config and the dev server script
-start.command, start.cmd   start the browser version (macOS/Linux, Windows)
+web/          the browser version's start script (start.mjs, run by start.command), its server build config and the dev server script
+start.command              start the browser version (macOS)
 docs/         images/ (the screenshots in this README) and screenshots/ (the script that takes
               them, capture.mjs, and the demo project they show)
 dist/         everything generated (not in git): app/ (compiled app), installers/

@@ -1,7 +1,7 @@
 # Troubleshooting
 
 - **"Delta needs Node.js 22.12 or newer"**, or npm warns about an unsupported engine: install a current Node.js from [nodejs.org](https://nodejs.org/) and start Delta again.
-- **"A Delta started before an update is still running on port 5910"**: a copy from before you updated is still running and can't take over. Run `./start.command --restart` (or `start.cmd --restart`, or `npm run web -- --restart`).
+- **"A Delta started before an update is still running on port 5910"**: a copy from before you updated is still running and can't take over. Run `./start.command --restart` (or `npm run web -- --restart`).
 - **"Port 5910 is already in use by another program"**: something else is using that port. Stop it, or start Delta on another one: `./start.command --port 5920`.
 - **macOS won't open start.command** ("cannot be opened because it is from an unidentified developer", typically after downloading the project as a ZIP): right-click it, choose **Open**, then **Open** again. Or run `./start.command` in Terminal. If it says "permission denied", run `chmod +x start.command` once.
 - **Ctrl+C doesn't stop it straight away while it's installing**: npm first undoes the half-finished install, which waits for downloads in progress. Delta says so; press Ctrl+C a second time to stop npm at once (the next start installs again).

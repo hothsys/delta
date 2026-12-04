@@ -1,5 +1,5 @@
 // Starts Delta's browser version: `node web/start.mjs [--port N] [--stop | --restart] [left right]`.
-// start.command, start.cmd and `npm run web` all run this.
+// start.command and `npm run web` all run this.
 //
 // It installs dependencies when they're missing or the lockfile has changed, builds when
 // anything that goes into the build has changed since the last one, then runs the server in
