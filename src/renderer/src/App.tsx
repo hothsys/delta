@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { commentSyntaxForExtension, joinLines, type WhitespaceMode } from "../../engine";
 import type {
   Command,
@@ -25,7 +24,7 @@ import { MenuBar } from "./components/MenuBar";
 import { Notice, type NoticeState } from "./components/Notice";
 import { PrettifyBar } from "./components/PrettifyBar";
 import { StartScreen } from "./components/StartScreen";
-import { type Theme, Toolbar } from "./components/Toolbar";
+import { Toolbar } from "./components/Toolbar";
 import { log, setLogLevel } from "./log";
 import {
   conventionsDiffer,
@@ -41,20 +40,14 @@ import { api } from "./platform";
 import { prettifyAvailability } from "./prettify/kinds";
 import { newSourceId, type Source, useComparison } from "./useComparison";
 import { usePrettify } from "./usePrettify";
+import { useTheme } from "./useTheme";
 
-const THEME_KEY = "delta.theme";
 const SCAN_CANCELLED = "The folder comparison was cancelled.";
 const isMac = navigator.platform.toUpperCase().includes("MAC");
 const FOLDER_MODE_KEY = "delta.folderCompareBy";
 const FOLDER_AUTO_UPDATE_KEY = "delta.folderAutoUpdate";
 /** Without watching, folders are rescanned at most this often (and less, for slow scans). */
 const FOLDER_POLL_MS = 30_000;
-
-function initialTheme(): Theme {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "light" || saved === "dark") return saved;
-  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
 
 const emptySource = (side: Side): Source => ({
   id: newSourceId(),
@@ -119,7 +112,7 @@ export function App() {
   const [whitespace, setWhitespace] = useState<WhitespaceMode>("exact");
   const [ignoreCase, setIgnoreCase] = useState(false);
   const [ignoreComments, setIgnoreComments] = useState(false);
-  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const { theme, changeTheme, toggleTheme } = useTheme();
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const view = useRef<DiffViewHandle>(null);
   /** The comparison left open when going Home, so the start screen can offer to resume it. */
@@ -153,40 +146,6 @@ export function App() {
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(
     null,
   );
-
-  // A layout effect, so the theme is applied before child effects repaint canvases from its colours.
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
-
-  /**
-   * Switches light and dark with a short crossfade: the browser snapshots the page before and
-   * after (canvases included) and fades between them on the GPU, rather than animating the
-   * colours of every element. Instant where unsupported, or when the system asks for reduced motion.
-   */
-  const changeTheme = (next: Theme) => {
-    if (next === (pendingTheme.current ?? theme)) return;
-    log.info("view", "Theme changed", { theme: next });
-    if (
-      !("startViewTransition" in document) ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      return setTheme(next);
-    // The transition applies the change a moment later; until then a second toggle must start
-    // from this theme, not the one still on screen.
-    pendingTheme.current = next;
-    // The new theme must be on screen when the callback returns, so React renders synchronously.
-    const transition = document.startViewTransition(() => flushSync(() => setTheme(next)));
-    // The browser skips the animation (not the change) if, say, the window is hidden.
-    transition.ready.catch(() => {});
-    void transition.finished.finally(() => {
-      if (pendingTheme.current === next) pendingTheme.current = null;
-    });
-  };
-  const pendingTheme = useRef<Theme | null>(null);
-  const toggleTheme = () =>
-    changeTheme((pendingTheme.current ?? theme) === "dark" ? "light" : "dark");
 
   /**
    * The extension whose comment syntax the comparison uses: the left file's
