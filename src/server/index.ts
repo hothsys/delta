@@ -126,7 +126,7 @@ async function main(): Promise<void> {
       );
       console.error(
         olderDelta
-          ? `A Delta started before an update is still running on port ${port}. Restart it with --restart (./start.command --restart, start.cmd --restart or npm run web -- --restart).`
+          ? `A Delta started before an update is still running on port ${port}. Restart it with --restart (./start.command --restart or npm run web -- --restart).`
           : `Port ${port} is already in use by another program. Try another: --port <number>`,
       );
     }
