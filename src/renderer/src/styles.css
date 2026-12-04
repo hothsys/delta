@@ -21,6 +21,8 @@
   --chg-del: #dea3a3;
   --chg-ins: #acd3ad;
   --chg-minor: #c3d0e3;
+  --find-match: #f2d06b;
+  --find-current: #eda93c;
   --filler-stripe: #e1dfd8;
   --scroll-thumb: #c2c0b8;
   --selection: rgba(31, 95, 180, 0.18);
@@ -52,6 +54,8 @@
   --chg-del: #8e2f3c;
   --chg-ins: #2f6e3f;
   --chg-minor: #2f4a70;
+  --find-match: #6b5316;
+  --find-current: #a97b1a;
   --filler-stripe: #2b2b2b;
   --scroll-thumb: #4a4a4a;
   --selection: rgba(56, 139, 253, 0.35);
@@ -118,6 +122,34 @@ body {
 .diff-nav {
   display: flex;
   gap: 4px;
+}
+
+.find-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-input {
+  width: 150px;
+  min-height: 32px;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--fg);
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.find-input:disabled {
+  opacity: 0.5;
+}
+
+.find-count {
+  min-width: 52px;
+  text-align: center;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .toolbar select,
@@ -383,6 +415,18 @@ body {
 .chg-minor {
   background: var(--chg-minor);
   border-radius: 2px;
+}
+
+/* Find matches, drawn after the change classes so a match inside a changed word wins. */
+.find-match {
+  background: var(--find-match);
+  border-radius: 2px;
+}
+
+.find-current {
+  background: var(--find-current);
+  border-radius: 2px;
+  outline: 1px solid var(--stat-mod);
 }
 
 /* Merge buttons */

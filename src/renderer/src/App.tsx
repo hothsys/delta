@@ -128,6 +128,9 @@ export function App() {
   const [logInfo, setLogInfo] = useState<LogInfo | null>(null);
   /** The difference F7 or the toolbar arrows moved to ("2 of 5"), while the caret is still there. */
   const [diffPosition, setDiffPosition] = useState<{ index: number; total: number } | null>(null);
+  /** The find query in the toolbar, and the match the caret is on ("2 of 5"). */
+  const [findQuery, setFindQuery] = useState("");
+  const [findPosition, setFindPosition] = useState<{ index: number; total: number } | null>(null);
 
   // Folder comparison. File comparisons opened from it can return to it.
   const [roots, setRoots] = useState<{ left: string; right: string } | null>(null);
@@ -1378,6 +1381,18 @@ export function App() {
         identicalNote={identicalNote(differs)}
         onDifference={(direction) => view.current?.goToDifference(direction)}
         position={diffPosition}
+        find={{
+          query: findQuery,
+          onQueryChange: setFindQuery,
+          position: findPosition,
+          onFind: (direction) => view.current?.goToFind(direction),
+          disabled: prettyOn || !cmp.view,
+          disabledReason: prettyOn
+            ? "Find is off while Prettify is on"
+            : !cmp.view
+              ? "Open a comparison to find"
+              : undefined,
+        }}
         busy={cmp.busy}
         elapsedMs={cmp.elapsedMs}
         canRefresh={watched.length > 0}
@@ -1440,6 +1455,8 @@ export function App() {
           onClearAlignments={cmp.clearAlignments}
           readOnly={prettyOn ? READ_ONLY : undefined}
           onLandedChange={setDiffPosition}
+          findQuery={findQuery}
+          onFindChange={setFindPosition}
         />
       )}
     </div>
