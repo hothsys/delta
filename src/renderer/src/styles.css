@@ -127,7 +127,7 @@ body {
 .find-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .find-input {

@@ -219,7 +219,14 @@ export function App() {
         { path: sources.a.file?.path ?? sources.a.missingPath, text: sources.a.text },
         { path: sources.b.file?.path ?? sources.b.missingPath, text: sources.b.text },
       ),
-    [sources.a.id, sources.b.id, sources.a.saved, sources.b.saved],
+    [
+      sources.a.file?.path,
+      sources.a.missingPath,
+      sources.a.text,
+      sources.b.file?.path,
+      sources.b.missingPath,
+      sources.b.text,
+    ],
   );
   const pretty = usePrettify(prettyOn, sources, availability.ok ? availability.kinds : null);
   const shown =
@@ -428,12 +435,15 @@ export function App() {
   const restoreScroll = useRef<number | null>(null);
 
   // Tell the main process which files to watch, and offer a reload when one changes elsewhere.
-  const watched =
-    mode === "files"
-      ? [sources.a.file?.path, sources.b.file?.path].filter((p): p is string => !!p)
-      : [];
-  const watchKey = watched.join("\0");
-  useEffect(() => void api.watchFiles(watched), [watchKey]);
+  // Memoized so the watch effect below only re-runs when the watched set changes.
+  const watched = useMemo(
+    () =>
+      mode === "files"
+        ? [sources.a.file?.path, sources.b.file?.path].filter((p): p is string => !!p)
+        : [],
+    [mode, sources.a.file?.path, sources.b.file?.path],
+  );
+  useEffect(() => void api.watchFiles(watched), [watched]);
   const onFileChanged = useRef<(path: string) => void>(() => {});
   onFileChanged.current = (path: string) => {
     const sides = (["a", "b"] as const).filter((s) => sources[s].file?.path === path);
@@ -863,8 +873,9 @@ export function App() {
   };
   useEffect(() => api.onFolderChanged((c) => onFolderChange.current(c)), []);
   // Changes that arrived during a scan or an update are applied once it finishes.
+  // The ref holds this render's function; the plain function is re-created each render.
   useEffect(() => {
-    if (!folderBusy && !folderRefreshing) void applyFolderChanges();
+    if (!folderBusy && !folderRefreshing) void applyChanges.current();
   }, [folderBusy, folderRefreshing]);
 
   // Without watching: a quiet rescan on a timer while the folder list is showing, less often
@@ -1051,6 +1062,9 @@ export function App() {
     } else log.info("prettify", "Prettify off");
     setPrettyOn(on);
   };
+  /** This render's `setPrettify`, for the notice action below (the plain function is re-created each render). */
+  const setPrettifyRef = useRef(setPrettify);
+  setPrettifyRef.current = setPrettify;
   const cancelPrettify = () => {
     pretty.cancel();
     setPrettyOn(false);
@@ -1088,10 +1102,18 @@ export function App() {
         n ?? {
           kind: "info",
           text: MINIFIED_HINT,
-          actions: [{ label: "Prettify", run: () => void setPrettify(true) }],
+          actions: [{ label: "Prettify", run: () => void setPrettifyRef.current(true) }],
         },
     );
-  }, [mode, sources.a.id, sources.b.id]);
+  }, [
+    mode,
+    prettyOn,
+    availability.ok,
+    sources.a.file?.path,
+    sources.b.file?.path,
+    sources.a.text,
+    sources.b.text,
+  ]);
 
   // ---- Logging ---------------------------------------------------------------------------
 
