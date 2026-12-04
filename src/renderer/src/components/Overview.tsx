@@ -76,6 +76,9 @@ export function Overview({
   const marks = useMemo(() => overviewMarks(rows, blocks, height), [rows, blocks, height]);
 
   useEffect(() => {
+    // The canvas reads theme-dependent CSS variables through cssVar, so it must redraw
+    // when the theme changes even though no theme value is read here directly.
+    void theme;
     const canvas = canvasRef.current;
     const ctx = canvas && prepareCanvas(canvas, width, height);
     if (!ctx) return;

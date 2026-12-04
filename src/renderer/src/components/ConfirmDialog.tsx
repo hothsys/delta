@@ -11,11 +11,17 @@ export function ConfirmDialog({
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => confirmRef.current?.focus(), []);
+  // Escape cancels: a window listener, since a key handler on the static backdrop div
+  // is not an interactive element.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onDone(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDone]);
   return (
-    <div
-      className="modal-backdrop confirm-backdrop"
-      onKeyDown={(e) => e.key === "Escape" && onDone(false)}
-    >
+    <div className="modal-backdrop confirm-backdrop">
       <div
         className="modal confirm-dialog"
         role="alertdialog"

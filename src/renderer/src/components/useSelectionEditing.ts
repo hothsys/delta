@@ -257,7 +257,11 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     line: number;
     flash: number;
   } | null>(null);
-  useEffect(() => setLanded(null), [blocks]);
+  // A new diff clears the landed outline.
+  useEffect(() => {
+    void blocks;
+    setLanded(null);
+  }, [blocks]);
   const landedHere =
     landed &&
     blocks[landed.block] &&
@@ -285,7 +289,7 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
   const { onLandedChange } = options;
   useEffect(
     () => onLandedChange?.(landedHere ? { index: landedIndex, total: changeCount } : null),
-    [landedIndex, changeCount, !!landedHere, onLandedChange],
+    [landedIndex, changeCount, landedHere, onLandedChange],
   );
   useEffect(() => () => onLandedChange?.(null), [onLandedChange]);
 

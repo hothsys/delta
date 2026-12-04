@@ -98,7 +98,7 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
-      <div className="diff-nav" role="group" aria-label="Differences">
+      <fieldset className="diff-nav" aria-label="Differences">
         <button
           type="button"
           className="icon-button"
@@ -121,7 +121,7 @@ export function Toolbar(props: ToolbarProps) {
         >
           <ArrowDownIcon />
         </button>
-      </div>
+      </fieldset>
 
       <div className="find-nav">
         <input

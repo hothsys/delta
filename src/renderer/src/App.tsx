@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { commentSyntaxForExtension, joinLines, type WhitespaceMode } from "../../engine";
 import type {
@@ -811,7 +811,7 @@ export function App() {
       watchingFolders.current = false;
       void api.watchFolders(null).catch(() => {});
     };
-  }, [roots?.left, roots?.right, autoUpdate, folderScanned]);
+  }, [roots, autoUpdate, folderScanned]);
 
   /** Applies the outside changes collected so far, unless a scan or another update is running. */
   const applyFolderChanges = async () => {
@@ -893,7 +893,7 @@ export function App() {
       Math.max(FOLDER_POLL_MS, 10 * lastScanMs),
     );
     return () => window.clearInterval(timer);
-  }, [watchNote, autoUpdate, Math.round(lastScanMs / 1000)]);
+  }, [watchNote, autoUpdate, lastScanMs]);
 
   // ---- Home and recent comparisons -------------------------------------------------------
 
@@ -925,7 +925,7 @@ export function App() {
     }
   };
 
-  const loadRecents = async () => setRecents(await api.recentComparisons());
+  const loadRecents = useCallback(async () => setRecents(await api.recentComparisons()), []);
 
   // On the start screen, keep the list and each path's availability current: drives can be
   // plugged in or ejected while it is showing.
@@ -942,7 +942,7 @@ export function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [mode]);
+  }, [mode, loadRecents]);
 
   const openRecent = async (item: RecentComparison) => {
     log.info("app", "Opened a recent comparison", { kind: item.kind });
@@ -1255,15 +1255,20 @@ export function App() {
 
   // Paths named on the command line: `delta a.txt b.txt` or `delta dirA dirB`.
   const launched = useRef(false);
+  // The launch effect runs once; the refs always hold this render's handlers.
+  const showFoldersRef = useRef(showFolders);
+  showFoldersRef.current = showFolders;
+  const openPathsRef = useRef(openPaths);
+  openPathsRef.current = openPaths;
   useEffect(() => {
     if (launched.current) return; // effects run twice in development
     launched.current = true;
     void api.launchRequest().then((req) => {
       if (req.kind !== "none")
         log.info("app", "Opening what Delta was launched with", { kind: req.kind });
-      if (req.kind === "folders") showFolders({ left: req.left, right: req.right });
+      if (req.kind === "folders") showFoldersRef.current({ left: req.left, right: req.right });
       if (req.kind === "files")
-        void openPaths([req.left, req.right].filter((p): p is string => !!p));
+        void openPathsRef.current([req.left, req.right].filter((p): p is string => !!p));
     });
   }, []);
 

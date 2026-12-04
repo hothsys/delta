@@ -110,7 +110,7 @@ export function CompareOptions(props: CompareOptionsProps) {
               {WHITESPACE_LABELS[mode]}
             </button>
           ))}
-          <div className="options-separator" role="separator" />
+          <hr className="options-separator" />
           <div className="options-heading" role="presentation">
             Letters
           </div>

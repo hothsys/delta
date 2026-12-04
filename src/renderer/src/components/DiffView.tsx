@@ -174,19 +174,24 @@ export function DiffView(props: DiffViewProps) {
   const digits = String(Math.max(docs.a.lines.length, docs.b.lines.length, 1)).length;
   const lineNumberWidth = Math.ceil(digits * cw) + 2 * CELL_PADDING;
   const textLeft = lineNumberWidth + CELL_PADDING;
-  const columns = useMemo(
-    () => Math.max(maxColumns(docs.a.lines, TAB_SIZE), maxColumns(docs.b.lines, TAB_SIZE)),
-    [docs, versions],
-  );
+  const columns = useMemo(() => {
+    // Lines are edited in place, so the versions are what tell this memo the text changed.
+    void versions;
+    return Math.max(maxColumns(docs.a.lines, TAB_SIZE), maxColumns(docs.b.lines, TAB_SIZE));
+  }, [docs, versions]);
   // One extra column so the caret fits after the longest line.
   const contentWidth = textLeft + Math.ceil((columns + 1) * cw) + CELL_PADDING;
 
   // Character-level highlights are computed on demand for visible rows and cached per row.
   const { whitespace, ignoreCase } = options;
-  const intraCache = useMemo(
-    () => new Map<number, IntraLineDiff>(),
-    [rows, versions, whitespace, ignoreCase],
-  );
+  const intraCache = useMemo(() => {
+    // The cache is keyed by the diff inputs; a fresh map when any of them changes.
+    void rows;
+    void versions;
+    void whitespace;
+    void ignoreCase;
+    return new Map<number, IntraLineDiff>();
+  }, [rows, versions, whitespace, ignoreCase]);
   const intraLine = useCallback(
     (r: number): IntraLineDiff | null => {
       const a = rows.a[r];
@@ -267,7 +272,11 @@ export function DiffView(props: DiffViewProps) {
   /** The merge button being hovered or focused, previewed in both panes. */
 
   const [mergePreview, setMergePreview] = useState<{ block: number; from: Side } | null>(null);
-  useEffect(() => setMergePreview(null), [blocks]);
+  // A new diff clears any half-made merge preview.
+  useEffect(() => {
+    void blocks;
+    setMergePreview(null);
+  }, [blocks]);
   /** This pane's part in the previewed merge: the change's rows, and whether it's copied from or changed. */
   const previewFor = (side: Side) => {
     if (!mergePreview || !blocks[mergePreview.block]) return null;
@@ -529,7 +538,10 @@ export function DiffView(props: DiffViewProps) {
   /** First half of an alignment: a line picked on one side, waiting for its partner. */
   const [pendingAlign, setPendingAlign] = useState<{ side: Side; line: number } | null>(null);
   // An edit can move the picked line, so it cancels a half-made alignment.
-  useEffect(() => setPendingAlign(null), [versions]);
+  useEffect(() => {
+    void versions;
+    setPendingAlign(null);
+  }, [versions]);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const lineLabel = (side: Side, line: number) =>

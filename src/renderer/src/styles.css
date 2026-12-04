@@ -122,6 +122,11 @@ body {
 .diff-nav {
   display: flex;
   gap: 4px;
+  /* A fieldset carries browser default border, margin and padding; the toolbar lays it out. */
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
 
 .find-nav {
