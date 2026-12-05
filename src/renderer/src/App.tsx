@@ -175,7 +175,14 @@ export function App() {
         { path: sources.a.file?.path ?? sources.a.missingPath, text: sources.a.text },
         { path: sources.b.file?.path ?? sources.b.missingPath, text: sources.b.text },
       ),
-    [sources.a.id, sources.b.id, sources.a.saved, sources.b.saved],
+    [
+      sources.a.file?.path,
+      sources.a.missingPath,
+      sources.a.text,
+      sources.b.file?.path,
+      sources.b.missingPath,
+      sources.b.text,
+    ],
   );
   const pretty = usePrettify(prettyOn, sources, availability.ok ? availability.kinds : null);
   const shown =
