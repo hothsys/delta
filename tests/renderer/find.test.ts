@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import { renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { useFind } from "../../src/renderer/src/components/useFind";
 import { findMatches, findOccurrences } from "../../src/renderer/src/model/find";
+import type { RowModel, Side } from "../../src/renderer/src/model/rowModel";
 
 describe("findOccurrences", () => {
   it("finds every non-overlapping occurrence in a line", () => {
@@ -40,21 +44,64 @@ describe("findMatches", () => {
   it("returns nothing for an empty query", () => {
     expect(findMatches(["one", "two"], "")).toEqual([]);
   });
+});
 
+/**
+ * Hook options with stable identities, like DiffView's: one row per line on each side,
+ * so a line's row is itself. The lines array is edited in place; only the versions
+ * string changes, which is what has to tell the hook's memos the text changed.
+ */
+function hookProps(lines: string[]) {
+  const index = (n: number) => Int32Array.from({ length: n }, (_, i) => i);
+  const rows: RowModel = {
+    count: lines.length,
+    a: index(lines.length),
+    b: index(lines.length),
+    kind: new Uint8Array(lines.length),
+    blockStart: new Int32Array([0]),
+    aRowStart: new Int32Array([0]),
+    aRowEnd: new Int32Array([lines.length]),
+    bRowStart: new Int32Array([0]),
+    bRowEnd: new Int32Array([lines.length]),
+    aRow: index(lines.length),
+    bRow: index(lines.length),
+  };
+  return {
+    query: "fish",
+    linesOf: () => lines,
+    rows,
+    active: "a" as const,
+    rowOfLine: (_side: Side, line: number) => line,
+    select: vi.fn(),
+  };
+}
+
+describe("useFind", () => {
   it("follows the count after an in-place edit of a matched line", () => {
-    // The editor edits lines in place and bumps a version instead; the find memos
-    // recompute on the version, so the count must follow the edited text. Hiral's
-    // report: the count stayed at the old value after an inline edit.
     const lines = ["one fish", "two fish", "red fish"];
-    expect(findMatches(lines, "fish")).toHaveLength(3);
+    const props = hookProps(lines);
+    const { result, rerender } = renderHook(
+      ({ versions }: { versions: string }) => useFind({ ...props, versions }),
+      { initialProps: { versions: "1:1" } },
+    );
+    expect(result.current.total).toBe(3);
+    expect(result.current.rangesOf.a.has(1)).toBe(true);
     lines[1] = "two birds";
-    expect(findMatches(lines, "fish")).toHaveLength(2);
+    rerender({ versions: "2:1" });
+    expect(result.current.total).toBe(2);
+    expect(result.current.rangesOf.a.has(1)).toBe(false);
   });
 
   it("follows the count when an edit adds a match", () => {
     const lines = ["one fish", "two birds"];
-    expect(findMatches(lines, "fish")).toHaveLength(1);
+    const props = hookProps(lines);
+    const { result, rerender } = renderHook(
+      ({ versions }: { versions: string }) => useFind({ ...props, versions }),
+      { initialProps: { versions: "1:1" } },
+    );
+    expect(result.current.total).toBe(1);
     lines[1] = "two fish";
-    expect(findMatches(lines, "fish")).toHaveLength(2);
+    rerender({ versions: "2:1" });
+    expect(result.current.total).toBe(2);
   });
 });
