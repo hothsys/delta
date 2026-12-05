@@ -37,7 +37,7 @@ const HEIGHT = 909;
 /** The demo's files all get this modified date, so the folder view looks the same every run. */
 const DEMO_DATE = new Date("2026-10-31T15:37:00");
 /** Where the demo is copied: short, since paths show in the pane headers and recent comparisons. */
-const DEMO = process.platform === "win32" ? join(tmpdir(), "delta-demo") : "/tmp/delta-demo";
+const DEMO = "/tmp/delta-demo";
 const MARKER = ".delta-screenshots";
 /**
  * A new image differing from the one already in docs/images by at most this many pixels is not

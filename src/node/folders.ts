@@ -394,7 +394,7 @@ async function info(abs: string): Promise<Stat | undefined> {
       kind: s.isDirectory() ? "dir" : "file",
       size: s.isDirectory() ? 0 : s.size,
       mtimeMs: s.mtimeMs,
-      id: process.platform === "win32" || s.ino === 0 ? "" : `${s.dev}:${s.ino}`,
+      id: s.ino === 0 ? "" : `${s.dev}:${s.ino}`,
     };
   } catch {
     return undefined;

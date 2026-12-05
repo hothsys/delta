@@ -146,7 +146,7 @@ describe("compare modes", () => {
 
 describe("progress, cancellation and the same-file shortcut", () => {
   // The same-file shortcut trusts dev:ino, which Windows cannot provide, so it stays off there.
-  it.skipIf(process.platform === "win32")("recognises a folder compared with itself without reading file contents", async () => {
+  it("recognises a folder compared with itself without reading file contents", async () => {
     writeFileSync(join(left, "large.bin"), Buffer.alloc(64 * 1024 * 1024, 3));
     let final = { bytesRead: -1, filesCompared: 0 };
     const r = await compareFolders(left, left, "contents", { onProgress: (p) => (final = p) });
@@ -268,7 +268,6 @@ describe("copyEntry", () => {
   });
 
   it("leaves the destination folder untouched when the copy fails partway", async () => {
-    if (process.platform === "win32") return; // chmod can't make a file unreadable there
     tree(left, { "broken/ok.txt": "new", "broken/locked.txt": "secret" });
     tree(right, { "broken/ok.txt": "old", "broken/keep.txt": "keep me" });
     chmodSync(join(left, "broken/locked.txt"), 0o000);

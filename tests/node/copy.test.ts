@@ -79,7 +79,6 @@ describe("copying (parallel, staged, cancellable)", () => {
   });
 
   it("keeps modified times and permissions, including a read-only folder", async () => {
-    if (process.platform === "win32") return;
     const { left, right } = roots();
     const when = new Date("2024-05-06T07:08:09Z");
     mkdirSync(join(left, "ro", "inner"), { recursive: true });

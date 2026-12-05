@@ -47,8 +47,8 @@ export async function listDirectory(path: string, showHidden = false): Promise<D
   }
 }
 
-/** Starting points for browsing: home, the filesystem root, and mounted drives and shares. */
-export async function locations(platform: NodeJS.Platform = process.platform): Promise<Location[]> {
+/** Starting points for browsing: home, the startup disk, and mounted drives and shares. */
+export async function locations(): Promise<Location[]> {
   const home = homedir();
   const out: Location[] = [{ name: "Home", path: home, kind: "home" }];
   const isDir = async (p: string) => {
@@ -66,44 +66,18 @@ export async function locations(platform: NodeJS.Platform = process.platform): P
     }
   };
 
-  if (platform === "win32") {
-    const system = (process.env.SystemDrive ?? "C:").toUpperCase();
-    for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-      const root = `${letter}:\\`;
-      if (!(await isDir(root))) continue;
-      out.push({
-        name: `${letter}:`,
-        path: root,
-        kind: `${letter}:` === system ? "root" : "volume",
-      });
-    }
-    return out;
-  }
-
   out.push({
-    name: platform === "darwin" ? "Computer" : "Root",
+    name: "Computer",
     path: parse(home).root || "/",
     kind: "root",
   });
-  const candidates =
-    platform === "darwin"
-      ? await children("/Volumes")
-      : [
-          ...(
-            await Promise.all(
-              [`/media/${process.env.USER ?? ""}`, `/run/media/${process.env.USER ?? ""}`].map(
-                children,
-              ),
-            )
-          ).flat(),
-          ...(await children("/mnt")),
-        ];
+  const candidates = await children("/Volumes");
   for (const p of candidates) {
     // Hidden entries (e.g. ones security software keeps in /Volumes) aren't drives people use.
     if ((p.split("/").pop() ?? "").startsWith(".")) continue;
     if (!(await isDir(p))) continue;
     // macOS lists the startup disk in /Volumes as a link to "/"; it's already shown as Computer.
-    if (platform === "darwin" && (await realpath(p).catch(() => p)) === "/") continue;
+    if ((await realpath(p).catch(() => p)) === "/") continue;
     out.push({ name: p.split("/").pop() ?? p, path: p, kind: "volume" });
   }
   return out;

@@ -42,8 +42,7 @@ describe("locations", () => {
     const list = await locations();
     expect(list[0]).toEqual({ name: "Home", path: homedir(), kind: "home" });
     expect(list[1].kind).toBe("root");
-    if (process.platform === "darwin")
-      expect(list.some((l) => l.kind === "volume" && l.name === "Macintosh HD")).toBe(false);
+    expect(list.some((l) => l.kind === "volume" && l.name === "Macintosh HD")).toBe(false);
     expect(list.some((l) => l.name.startsWith("."))).toBe(false);
   });
 });

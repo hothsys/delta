@@ -79,12 +79,8 @@ export class RecentStore {
 }
 
 /** Whether a path is usable now, and which external drive (if any) it lives on. */
-export async function describePath(
-  path: string,
-  want: "file" | "dir",
-  platform = process.platform,
-): Promise<RecentSide> {
-  const volume = volumeOf(path, platform);
+export async function describePath(path: string, want: "file" | "dir"): Promise<RecentSide> {
+  const volume = volumeOf(path);
   let state: PathState = "available";
   if (volume && !(await exists(volume.root))) state = "unmounted";
   else {
@@ -94,30 +90,10 @@ export async function describePath(
   return volume ? { path, state, volume: volume.name } : { path, state };
 }
 
-/**
- * The external drive or network share a path is on, or null for the system drive:
- * macOS `/Volumes/<name>`; Windows drive letters other than the system drive, and UNC shares;
- * Linux `/media/<user>/<name>`, `/run/media/<user>/<name>` and `/mnt/<name>`.
- */
-export function volumeOf(
-  path: string,
-  platform: NodeJS.Platform = process.platform,
-  systemDrive = process.env.SystemDrive ?? "C:",
-): { name: string; root: string } | null {
-  if (platform === "darwin") {
-    const m = /^\/Volumes\/([^/]+)/.exec(path);
-    return m ? { name: m[1], root: `/Volumes/${m[1]}` } : null;
-  }
-  if (platform === "win32") {
-    const unc = /^(\\\\[^\\]+\\[^\\]+)/.exec(path);
-    if (unc) return { name: unc[1], root: `${unc[1]}\\` };
-    const drive = /^([A-Za-z]:)/.exec(path);
-    if (drive && drive[1].toUpperCase() !== systemDrive.toUpperCase())
-      return { name: drive[1].toUpperCase(), root: `${drive[1]}\\` };
-    return null;
-  }
-  const m = /^(\/(?:run\/)?media\/[^/]+\/([^/]+))/.exec(path) ?? /^(\/mnt\/([^/]+))/.exec(path);
-  return m ? { name: m[2], root: m[1] } : null;
+/** The external drive or network share a path is on (macOS `/Volumes/<name>`), or null for the startup disk. */
+export function volumeOf(path: string): { name: string; root: string } | null {
+  const m = /^\/Volumes\/([^/]+)/.exec(path);
+  return m ? { name: m[1], root: `/Volumes/${m[1]}` } : null;
 }
 
 async function kindOf(path: string): Promise<"file" | "dir" | null> {

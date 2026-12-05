@@ -226,11 +226,7 @@ function parseArgs(args: string[]): {
 
 /** The same settings folder the desktop app uses, so both share recent comparisons. */
 function appDataDir(): string {
-  if (process.platform === "darwin")
-    return join(homedir(), "Library", "Application Support", "Delta");
-  if (process.platform === "win32")
-    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Delta");
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "Delta");
+  return join(homedir(), "Library", "Application Support", "Delta");
 }
 
 /**
@@ -238,8 +234,7 @@ function appDataDir(): string {
  * gives it) and web/start.mjs, so every log is in one place.
  */
 function logsDir(): string {
-  if (process.platform === "darwin") return join(homedir(), "Library", "Logs", "Delta");
-  return join(appDataDir(), "logs");
+  return join(homedir(), "Library", "Logs", "Delta");
 }
 
 /** Opens the default browser, unless DELTA_NO_BROWSER is set (tests, headless machines). */

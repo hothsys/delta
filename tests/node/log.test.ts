@@ -76,8 +76,7 @@ describe("the log file", () => {
     expect(text).not.toContain("hidden detail");
     expect(text).toContain("INFO  app      shown");
     expect(text).toContain("ERROR app      broken  error=why");
-    if (process.platform !== "win32")
-      expect(statSync(join(dir, "test.log")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "test.log")).mode & 0o777).toBe(0o600);
   });
 
   it("rotates past the size limit, keeping three old files", () => {
@@ -203,8 +202,7 @@ describe("the log level", () => {
     });
     expect(await setDebugLogging(dataDir, true)).toMatchObject({ level: "debug", from: "setting" });
     expect(logLevel()).toBe("debug");
-    if (process.platform !== "win32")
-      expect(statSync(join(dataDir, "settings.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dataDir, "settings.json")).mode & 0o777).toBe(0o600);
     closeLog();
     expect(startLogging({ dir, name: "test.log", dataDir })).toMatchObject({
       level: "debug",
@@ -229,7 +227,6 @@ describe("the log level", () => {
 
 describe("what is logged about folder scans", () => {
   it("totals, and each entry that could not be read", async () => {
-    if (process.platform === "win32") return; // chmod can't make a folder unreadable there
     const { chmodSync, mkdirSync } = await import("node:fs");
     const { compareFolders } = await import("../../src/node/folders");
     const dir = fresh();
