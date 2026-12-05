@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { commentSyntaxForExtension, joinLines, type WhitespaceMode } from "../../engine";
 import type {
@@ -128,6 +128,9 @@ export function App() {
   const [logInfo, setLogInfo] = useState<LogInfo | null>(null);
   /** The difference F7 or the toolbar arrows moved to ("2 of 5"), while the caret is still there. */
   const [diffPosition, setDiffPosition] = useState<{ index: number; total: number } | null>(null);
+  /** The find query in the toolbar, and the match the caret is on ("2 of 5"). */
+  const [findQuery, setFindQuery] = useState("");
+  const [findPosition, setFindPosition] = useState<{ index: number; total: number } | null>(null);
 
   // Folder comparison. File comparisons opened from it can return to it.
   const [roots, setRoots] = useState<{ left: string; right: string } | null>(null);
@@ -216,7 +219,14 @@ export function App() {
         { path: sources.a.file?.path ?? sources.a.missingPath, text: sources.a.text },
         { path: sources.b.file?.path ?? sources.b.missingPath, text: sources.b.text },
       ),
-    [sources.a.id, sources.b.id, sources.a.saved, sources.b.saved],
+    [
+      sources.a.file?.path,
+      sources.a.missingPath,
+      sources.a.text,
+      sources.b.file?.path,
+      sources.b.missingPath,
+      sources.b.text,
+    ],
   );
   const pretty = usePrettify(prettyOn, sources, availability.ok ? availability.kinds : null);
   const shown =
@@ -425,12 +435,15 @@ export function App() {
   const restoreScroll = useRef<number | null>(null);
 
   // Tell the main process which files to watch, and offer a reload when one changes elsewhere.
-  const watched =
-    mode === "files"
-      ? [sources.a.file?.path, sources.b.file?.path].filter((p): p is string => !!p)
-      : [];
-  const watchKey = watched.join("\0");
-  useEffect(() => void api.watchFiles(watched), [watchKey]);
+  // Memoized so the watch effect below only re-runs when the watched set changes.
+  const watched = useMemo(
+    () =>
+      mode === "files"
+        ? [sources.a.file?.path, sources.b.file?.path].filter((p): p is string => !!p)
+        : [],
+    [mode, sources.a.file?.path, sources.b.file?.path],
+  );
+  useEffect(() => void api.watchFiles(watched), [watched]);
   const onFileChanged = useRef<(path: string) => void>(() => {});
   onFileChanged.current = (path: string) => {
     const sides = (["a", "b"] as const).filter((s) => sources[s].file?.path === path);
@@ -798,7 +811,7 @@ export function App() {
       watchingFolders.current = false;
       void api.watchFolders(null).catch(() => {});
     };
-  }, [roots?.left, roots?.right, autoUpdate, folderScanned]);
+  }, [roots, autoUpdate, folderScanned]);
 
   /** Applies the outside changes collected so far, unless a scan or another update is running. */
   const applyFolderChanges = async () => {
@@ -860,8 +873,9 @@ export function App() {
   };
   useEffect(() => api.onFolderChanged((c) => onFolderChange.current(c)), []);
   // Changes that arrived during a scan or an update are applied once it finishes.
+  // The ref holds this render's function; the plain function is re-created each render.
   useEffect(() => {
-    if (!folderBusy && !folderRefreshing) void applyFolderChanges();
+    if (!folderBusy && !folderRefreshing) void applyChanges.current();
   }, [folderBusy, folderRefreshing]);
 
   // Without watching: a quiet rescan on a timer while the folder list is showing, less often
@@ -879,7 +893,7 @@ export function App() {
       Math.max(FOLDER_POLL_MS, 10 * lastScanMs),
     );
     return () => window.clearInterval(timer);
-  }, [watchNote, autoUpdate, Math.round(lastScanMs / 1000)]);
+  }, [watchNote, autoUpdate, lastScanMs]);
 
   // ---- Home and recent comparisons -------------------------------------------------------
 
@@ -911,7 +925,7 @@ export function App() {
     }
   };
 
-  const loadRecents = async () => setRecents(await api.recentComparisons());
+  const loadRecents = useCallback(async () => setRecents(await api.recentComparisons()), []);
 
   // On the start screen, keep the list and each path's availability current: drives can be
   // plugged in or ejected while it is showing.
@@ -928,7 +942,7 @@ export function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [mode]);
+  }, [mode, loadRecents]);
 
   const openRecent = async (item: RecentComparison) => {
     log.info("app", "Opened a recent comparison", { kind: item.kind });
@@ -1048,6 +1062,9 @@ export function App() {
     } else log.info("prettify", "Prettify off");
     setPrettyOn(on);
   };
+  /** This render's `setPrettify`, for the notice action below (the plain function is re-created each render). */
+  const setPrettifyRef = useRef(setPrettify);
+  setPrettifyRef.current = setPrettify;
   const cancelPrettify = () => {
     pretty.cancel();
     setPrettyOn(false);
@@ -1085,10 +1102,18 @@ export function App() {
         n ?? {
           kind: "info",
           text: MINIFIED_HINT,
-          actions: [{ label: "Prettify", run: () => void setPrettify(true) }],
+          actions: [{ label: "Prettify", run: () => void setPrettifyRef.current(true) }],
         },
     );
-  }, [mode, sources.a.id, sources.b.id]);
+  }, [
+    mode,
+    prettyOn,
+    availability.ok,
+    sources.a.file?.path,
+    sources.b.file?.path,
+    sources.a.text,
+    sources.b.text,
+  ]);
 
   // ---- Logging ---------------------------------------------------------------------------
 
@@ -1230,15 +1255,20 @@ export function App() {
 
   // Paths named on the command line: `delta a.txt b.txt` or `delta dirA dirB`.
   const launched = useRef(false);
+  // The launch effect runs once; the refs always hold this render's handlers.
+  const showFoldersRef = useRef(showFolders);
+  showFoldersRef.current = showFolders;
+  const openPathsRef = useRef(openPaths);
+  openPathsRef.current = openPaths;
   useEffect(() => {
     if (launched.current) return; // effects run twice in development
     launched.current = true;
     void api.launchRequest().then((req) => {
       if (req.kind !== "none")
         log.info("app", "Opening what Delta was launched with", { kind: req.kind });
-      if (req.kind === "folders") showFolders({ left: req.left, right: req.right });
+      if (req.kind === "folders") showFoldersRef.current({ left: req.left, right: req.right });
       if (req.kind === "files")
-        void openPaths([req.left, req.right].filter((p): p is string => !!p));
+        void openPathsRef.current([req.left, req.right].filter((p): p is string => !!p));
     });
   }, []);
 
@@ -1378,6 +1408,18 @@ export function App() {
         identicalNote={identicalNote(differs)}
         onDifference={(direction) => view.current?.goToDifference(direction)}
         position={diffPosition}
+        find={{
+          query: findQuery,
+          onQueryChange: setFindQuery,
+          position: findPosition,
+          onFind: (direction) => view.current?.goToFind(direction),
+          disabled: prettyOn || !cmp.view,
+          disabledReason: prettyOn
+            ? "Find is off while Prettify is on"
+            : !cmp.view
+              ? "Open a comparison to find"
+              : undefined,
+        }}
         busy={cmp.busy}
         elapsedMs={cmp.elapsedMs}
         canRefresh={watched.length > 0}
@@ -1440,6 +1482,8 @@ export function App() {
           onClearAlignments={cmp.clearAlignments}
           readOnly={prettyOn ? READ_ONLY : undefined}
           onLandedChange={setDiffPosition}
+          findQuery={findQuery}
+          onFindChange={setFindPosition}
         />
       )}
     </div>

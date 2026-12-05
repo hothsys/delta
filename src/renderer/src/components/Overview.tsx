@@ -8,7 +8,14 @@ import {
   useRef,
 } from "react";
 import type { DiffBlock } from "../../../engine";
-import { markAt, overviewMarks, rowAtY, scrollTopForRow } from "../model/overview";
+import {
+  MIN_MARK_HEIGHT,
+  markAt,
+  type OverviewSide,
+  overviewMarks,
+  rowAtY,
+  scrollTopForRow,
+} from "../model/overview";
 import { RowKind, type RowModel } from "../model/rowModel";
 import { cssVar, prepareCanvas, useElementSize } from "./canvas";
 import { ROW_HEIGHT } from "./layout";
@@ -25,6 +32,10 @@ interface OverviewProps {
   getViewport: () => { scrollTop: number; height: number };
   onJump: (scrollTop: number) => void;
   handleRef: Ref<OverviewHandle>;
+  /** Rows with a find match, per side, drawn as marks alongside the change marks. */
+  findMarks?: { row: number; side: OverviewSide }[];
+  /** Row of the find match the caret is on, drawn distinctly, or -1. */
+  findCurrentRow?: number;
 }
 
 const MARK_COLORS: Record<RowKind, string> = {
@@ -48,7 +59,16 @@ const DRAG_THRESHOLD = 3;
  * right file's. Clicking a mark jumps to that change; clicking elsewhere centres that row;
  * dragging scrubs through the file.
  */
-export function Overview({ rows, blocks, theme, getViewport, onJump, handleRef }: OverviewProps) {
+export function Overview({
+  rows,
+  blocks,
+  theme,
+  getViewport,
+  onJump,
+  handleRef,
+  findMarks = [],
+  findCurrentRow = -1,
+}: OverviewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -56,6 +76,9 @@ export function Overview({ rows, blocks, theme, getViewport, onJump, handleRef }
   const marks = useMemo(() => overviewMarks(rows, blocks, height), [rows, blocks, height]);
 
   useEffect(() => {
+    // The canvas reads theme-dependent CSS variables through cssVar, so it must redraw
+    // when the theme changes even though no theme value is read here directly.
+    void theme;
     const canvas = canvasRef.current;
     const ctx = canvas && prepareCanvas(canvas, width, height);
     if (!ctx) return;
@@ -69,7 +92,19 @@ export function Overview({ rows, blocks, theme, getViewport, onJump, handleRef }
       const w = m.side === "both" ? width - 4 : half - 3;
       ctx.fillRect(x, m.y, w, m.h);
     }
-  }, [marks, width, height, theme]);
+    // Find matches ride the same canvas as the change marks, so the whole file's matches
+    // are visible at a glance. The match the caret is on draws in the stronger colour.
+    if (rows.count > 0 && height > 0) {
+      const scale = height / rows.count;
+      for (const m of findMarks) {
+        const h = Math.max(MIN_MARK_HEIGHT, scale);
+        const y = Math.min(m.row * scale, height - h);
+        ctx.fillStyle = cssVar(m.row === findCurrentRow ? "--find-current" : "--find-match");
+        const x = m.side === "b" ? half + 1 : 2;
+        ctx.fillRect(x, y, half - 3, h);
+      }
+    }
+  }, [marks, width, height, theme, findMarks, findCurrentRow, rows.count]);
 
   const setViewport = useCallback(
     (scrollTop: number, viewportHeight: number) => {

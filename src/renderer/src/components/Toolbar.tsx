@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import type { DiffStats, WhitespaceMode } from "../../../engine";
 import { CompareOptions } from "./CompareOptions";
 import { HomeButton } from "./HomeButton";
@@ -33,6 +33,18 @@ interface ToolbarProps {
   onBackToFolders?: () => void;
   /** Back to the start screen (the comparison stays open and can be resumed). */
   onHome: () => void;
+  /** Find in the open diff: the field, the match count, and navigation. */
+  find: {
+    query: string;
+    onQueryChange: (query: string) => void;
+    /** The match the caret is on, as "2 of 5" (null when there is no match or no query). */
+    position?: { index: number; total: number } | null;
+    /** Moves to the next (1) or previous (-1) match, wrapping around. */
+    onFind: (direction: 1 | -1) => void;
+    /** True while the field is disabled (Prettify is on, or no comparison is open). */
+    disabled: boolean;
+    disabledReason?: string;
+  };
   prettify: {
     on: boolean;
     /** Why it can't be used for these files, if it can't. */
@@ -86,7 +98,7 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
-      <div className="diff-nav" role="group" aria-label="Differences">
+      <fieldset className="diff-nav" aria-label="Differences">
         <button
           type="button"
           className="icon-button"
@@ -106,6 +118,56 @@ export function Toolbar(props: ToolbarProps) {
           disabled={noDifferences}
           title="Next difference (F7)"
           aria-label="Next difference"
+        >
+          <ArrowDownIcon />
+        </button>
+      </fieldset>
+
+      <div className="find-nav">
+        <input
+          type="text"
+          className="find-input"
+          value={props.find.query}
+          onChange={(e) => props.find.onQueryChange(e.target.value)}
+          onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            props.find.onFind(e.shiftKey ? -1 : 1);
+          }}
+          disabled={props.find.disabled}
+          placeholder="Find"
+          aria-label="Find in diff"
+          title={
+            props.find.disabledReason ??
+            "Find in the open diff (Enter for the next match, Shift+Enter for the previous)"
+          }
+        />
+        <span className="find-count" aria-live="polite">
+          {props.find.position
+            ? `${props.find.position.index} of ${props.find.position.total}`
+            : props.find.query
+              ? "No matches"
+              : ""}
+        </span>
+        <button
+          type="button"
+          className="icon-button"
+          onMouseDown={keepFocus}
+          onClick={() => props.find.onFind(-1)}
+          disabled={props.find.disabled || !props.find.position}
+          title="Previous match (Shift+Enter)"
+          aria-label="Previous match"
+        >
+          <ArrowUpIcon />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          onMouseDown={keepFocus}
+          onClick={() => props.find.onFind(1)}
+          disabled={props.find.disabled || !props.find.position}
+          title="Next match (Enter)"
+          aria-label="Next match"
         >
           <ArrowDownIcon />
         </button>
