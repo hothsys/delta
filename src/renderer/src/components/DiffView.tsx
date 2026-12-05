@@ -253,6 +253,7 @@ export function DiffView(props: DiffViewProps) {
     disabled: !!props.readOnly,
     linesOf,
     rows,
+    versions,
     active,
     rowOfLine,
     select,

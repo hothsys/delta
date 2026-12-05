@@ -40,4 +40,21 @@ describe("findMatches", () => {
   it("returns nothing for an empty query", () => {
     expect(findMatches(["one", "two"], "")).toEqual([]);
   });
+
+  it("follows the count after an in-place edit of a matched line", () => {
+    // The editor edits lines in place and bumps a version instead; the find memos
+    // recompute on the version, so the count must follow the edited text. Hiral's
+    // report: the count stayed at the old value after an inline edit.
+    const lines = ["one fish", "two fish", "red fish"];
+    expect(findMatches(lines, "fish")).toHaveLength(3);
+    lines[1] = "two birds";
+    expect(findMatches(lines, "fish")).toHaveLength(2);
+  });
+
+  it("follows the count when an edit adds a match", () => {
+    const lines = ["one fish", "two birds"];
+    expect(findMatches(lines, "fish")).toHaveLength(1);
+    lines[1] = "two fish";
+    expect(findMatches(lines, "fish")).toHaveLength(2);
+  });
 });

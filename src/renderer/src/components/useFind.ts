@@ -12,6 +12,11 @@ export interface UseFindOptions {
   disabled?: boolean;
   linesOf: (side: Side) => readonly string[];
   rows: RowModel;
+  /**
+   * `${a.version}:${b.version}`: lines are edited in place, so this is what tells the
+   * memos the text changed. Without it the count and highlights go stale after an edit.
+   */
+  versions: string;
   /** The side the user last worked in: the search runs over its lines. */
   active: Side;
   rowOfLine: (side: Side, line: number) => number;
@@ -48,16 +53,19 @@ export interface UseFind {
  * scrolls, never edits.
  */
 export function useFind(options: UseFindOptions): UseFind {
-  const { query, disabled, linesOf, rows, active, rowOfLine } = options;
+  const { query, disabled, linesOf, rows, versions, active, rowOfLine } = options;
 
-  const matches = useMemo(
-    () => (disabled || query === "" ? [] : findMatches(linesOf(active), query)),
-    [linesOf, active, query, disabled],
-  );
+  const matches = useMemo(() => {
+    // Lines are edited in place, so the versions are what tell this memo the text changed.
+    void versions;
+    return disabled || query === "" ? [] : findMatches(linesOf(active), query);
+  }, [linesOf, active, query, disabled, versions]);
 
   // The paired line on the other side of a matched row: its occurrences of the query, so
   // the same string highlights on both sides (equal rows line up; modified rows may differ).
   const rangesOf = useMemo(() => {
+    // Lines are edited in place, so the versions are what tell this memo the text changed.
+    void versions;
     const out: Record<Side, Map<number, Range[]>> = { a: new Map(), b: new Map() };
     if (disabled || query === "") return out;
     const sides: Side[] = ["a", "b"];
@@ -71,7 +79,7 @@ export function useFind(options: UseFindOptions): UseFind {
       }
     }
     return out;
-  }, [matches, rows, rowOfLine, linesOf, query, disabled, active]);
+  }, [matches, rows, rowOfLine, linesOf, query, disabled, active, versions]);
 
   /** Index of the match the caret is on, or -1 when there is none. */
   const [current, setCurrent] = useState(-1);
