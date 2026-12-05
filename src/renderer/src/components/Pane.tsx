@@ -54,6 +54,10 @@ interface PaneProps {
   mergePreview: { first: number; last: number; role: "source" | "target" } | null;
   /** The difference just moved to: outlined, flashing on arrival (`flash` changes each jump). */
   landed: { first: number; last: number; flash: number } | null;
+  /** Find matches on this side, keyed by line, for the in-text highlight. */
+  findRanges?: ReadonlyMap<number, Range[]>;
+  /** The find match the caret is on, outlined distinctly (null on the other side). */
+  findCurrent?: { line: number; start: number; end: number } | null;
   inputHandlers: TextareaHTMLAttributes<HTMLTextAreaElement>;
 }
 
@@ -85,17 +89,30 @@ export function Pane(props: PaneProps) {
       // In a modified row, words removed from the left are red and words added on the right green.
       const changeClass =
         kind === RowKind.Unimportant ? "chg-minor" : side === "a" ? "chg-del" : "chg-ins";
+      const find = props.findRanges?.get(line);
+      const current =
+        props.findCurrent && props.findCurrent.line === line ? props.findCurrent : null;
+      // The match the caret is on reads as the current one; the rest read as matches.
+      const findLayers = find
+        ? [
+            {
+              ranges: find.filter((r) => !current || r.start !== current.start),
+              className: "find-match",
+            },
+            ...(current ? [{ ranges: [current], className: "find-current" }] : []),
+          ]
+        : [];
+      const layers = [{ ranges, className: changeClass }, ...findLayers];
       if (content.length > LONG_LINE) {
         // Only the columns around the viewport, shifted to where they belong.
         const s = columnSlice(content, props.firstCol, props.lastCol);
         text = highlight(
           content.slice(s.start, s.end),
-          clipRanges(ranges, s.start, s.end),
-          changeClass,
+          layers.map((l) => ({ ...l, ranges: clipRanges(l.ranges, s.start, s.end) })),
         );
         textStyle = { paddingLeft: CELL_PADDING + s.col * cw };
       } else {
-        text = highlight(content, ranges, changeClass);
+        text = highlight(content, layers);
       }
       if (hasSelection && line >= selStart.line && line <= selEnd.line) {
         const from = line === selStart.line ? visualColumn(content, selStart.col, TAB_SIZE) : 0;
@@ -226,19 +243,36 @@ function rowClass(kind: RowKind, side: Side): string {
   }
 }
 
-function highlight(text: string, ranges: Range[] | undefined, className: string): ReactNode {
-  if (!ranges || ranges.length === 0) return text;
+/**
+ * Splits `text` into spans by every layer's ranges. A segment covered by several layers
+ * carries all their classes, so a find match inside a changed word shows both.
+ */
+function highlight(
+  text: string,
+  layers: { ranges: Range[] | undefined; className: string }[],
+): ReactNode {
+  const cuts = new Set<number>([0, text.length]);
+  for (const { ranges } of layers) {
+    for (const r of ranges ?? []) {
+      cuts.add(Math.max(0, Math.min(text.length, r.start)));
+      cuts.add(Math.max(0, Math.min(text.length, r.end)));
+    }
+  }
+  const points = [...cuts].sort((a, b) => a - b);
   const parts: ReactNode[] = [];
-  let pos = 0;
-  ranges.forEach((r, i) => {
-    if (r.start > pos) parts.push(text.slice(pos, r.start));
-    parts.push(
-      <span key={i} className={className}>
-        {text.slice(r.start, r.end)}
-      </span>,
-    );
-    pos = r.end;
-  });
-  if (pos < text.length) parts.push(text.slice(pos));
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [start, end] = [points[i], points[i + 1]];
+    if (start >= end) continue;
+    const classes = layers
+      .filter(({ ranges }) => (ranges ?? []).some((r) => r.start <= start && r.end >= end))
+      .map(({ className }) => className);
+    if (classes.length === 0) parts.push(text.slice(start, end));
+    else
+      parts.push(
+        <span key={`${start}:${classes.join("+")}`} className={classes.join(" ")}>
+          {text.slice(start, end)}
+        </span>,
+      );
+  }
   return parts;
 }

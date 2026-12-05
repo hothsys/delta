@@ -63,6 +63,7 @@ import {
 import { Overview } from "./Overview";
 import { Pane } from "./Pane";
 import { ratioAt, useSplit } from "./split";
+import { useFind } from "./useFind";
 import { useScrollSync } from "./useScrollSync";
 import { type UndoResult, useSelectionEditing } from "./useSelectionEditing";
 
@@ -73,6 +74,8 @@ export interface DiffViewHandle {
   selectAll(): void;
   /** Moves to the next (1) or previous (-1) change after or before the caret. */
   goToDifference(direction: 1 | -1): void;
+  /** Moves to the next (1) or previous (-1) find match after or before the caret. */
+  goToFind(direction: 1 | -1): void;
   /** The side the user last worked in. */
   activeSide(): Side;
   scrollTop(): number;
@@ -124,6 +127,13 @@ interface DiffViewProps {
    * while it's still there (null once it moves away, or the text changes).
    */
   onLandedChange?: (position: { index: number; total: number } | null) => void;
+  /** The find query from the toolbar; empty means no search. */
+  findQuery: string;
+  /**
+   * Which find match the caret is on, as "2 of 5", while there is one (null when the query
+   * is empty, disabled, or has no matches).
+   */
+  onFindChange?: (position: { index: number; total: number } | null) => void;
 }
 
 const isMac = navigator.platform.toUpperCase().includes("MAC");
@@ -159,24 +169,29 @@ export function DiffView(props: DiffViewProps) {
 
   // Lines are edited in place, so the versions are what tell memos that the text changed.
   const versions = `${docs.a.version}:${docs.b.version}`;
-  const linesOf = (side: Side) => docs[side].lines;
+  const linesOf = useCallback((side: Side) => docs[side].lines, [docs]);
   const cw = charWidth();
   const digits = String(Math.max(docs.a.lines.length, docs.b.lines.length, 1)).length;
   const lineNumberWidth = Math.ceil(digits * cw) + 2 * CELL_PADDING;
   const textLeft = lineNumberWidth + CELL_PADDING;
-  const columns = useMemo(
-    () => Math.max(maxColumns(docs.a.lines, TAB_SIZE), maxColumns(docs.b.lines, TAB_SIZE)),
-    [docs, versions],
-  );
+  const columns = useMemo(() => {
+    // Lines are edited in place, so the versions are what tell this memo the text changed.
+    void versions;
+    return Math.max(maxColumns(docs.a.lines, TAB_SIZE), maxColumns(docs.b.lines, TAB_SIZE));
+  }, [docs, versions]);
   // One extra column so the caret fits after the longest line.
   const contentWidth = textLeft + Math.ceil((columns + 1) * cw) + CELL_PADDING;
 
   // Character-level highlights are computed on demand for visible rows and cached per row.
   const { whitespace, ignoreCase } = options;
-  const intraCache = useMemo(
-    () => new Map<number, IntraLineDiff>(),
-    [rows, versions, whitespace, ignoreCase],
-  );
+  const intraCache = useMemo(() => {
+    // The cache is keyed by the diff inputs; a fresh map when any of them changes.
+    void rows;
+    void versions;
+    void whitespace;
+    void ignoreCase;
+    return new Map<number, IntraLineDiff>();
+  }, [rows, versions, whitespace, ignoreCase]);
   const intraLine = useCallback(
     (r: number): IntraLineDiff | null => {
       const a = rows.a[r];
@@ -230,11 +245,27 @@ export function DiffView(props: DiffViewProps) {
     charWidth: cw,
   });
 
+  // ---- Find ------------------------------------------------------------------------------
+  // The search runs over the active pane's lines and highlights in both panes; navigation
+  // moves the caret through the selection hook, so jumps scroll like keyboard moves.
+  const find = useFind({
+    query: props.findQuery,
+    disabled: !!props.readOnly,
+    linesOf,
+    rows,
+    versions,
+    active,
+    rowOfLine,
+    select,
+    onPositionChange: props.onFindChange,
+  });
+
   useImperativeHandle(props.handleRef, () => ({
     undo: () => undoRedo("undo"),
     redo: () => undoRedo("redo"),
     selectAll,
     goToDifference,
+    goToFind: find.goToFind,
     activeSide: () => active,
     scrollTop: getScrollTop,
   }));
@@ -242,7 +273,11 @@ export function DiffView(props: DiffViewProps) {
   /** The merge button being hovered or focused, previewed in both panes. */
 
   const [mergePreview, setMergePreview] = useState<{ block: number; from: Side } | null>(null);
-  useEffect(() => setMergePreview(null), [blocks]);
+  // A new diff clears any half-made merge preview.
+  useEffect(() => {
+    void blocks;
+    setMergePreview(null);
+  }, [blocks]);
   /** This pane's part in the previewed merge: the change's rows, and whether it's copied from or changed. */
   const previewFor = (side: Side) => {
     if (!mergePreview || !blocks[mergePreview.block]) return null;
@@ -504,7 +539,10 @@ export function DiffView(props: DiffViewProps) {
   /** First half of an alignment: a line picked on one side, waiting for its partner. */
   const [pendingAlign, setPendingAlign] = useState<{ side: Side; line: number } | null>(null);
   // An edit can move the picked line, so it cancels a half-made alignment.
-  useEffect(() => setPendingAlign(null), [versions]);
+  useEffect(() => {
+    void versions;
+    setPendingAlign(null);
+  }, [versions]);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const lineLabel = (side: Side, line: number) =>
@@ -679,6 +717,8 @@ export function DiffView(props: DiffViewProps) {
         anchoredLines={anchoredLines[side]}
         mergePreview={previewFor(side)}
         landed={landedRows || null}
+        findRanges={find.rangesOf[side]}
+        findCurrent={find.currentOf[side]}
         pendingLine={pendingAlign?.side === side ? pendingAlign.line : -1}
         inputHandlers={{
           onKeyDown: onKeyDown(side),
@@ -808,6 +848,8 @@ export function DiffView(props: DiffViewProps) {
         getViewport={getViewport}
         onJump={scrollTo}
         handleRef={overviewRef}
+        findMarks={find.findMarks}
+        findCurrentRow={find.currentRow}
       />
       {fileStatus("a")}
       <div className="file-status gutter-status" />

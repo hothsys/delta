@@ -1,4 +1,12 @@
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { DiffBlock } from "../../../engine";
 import { log } from "../log";
 import { scrollTopForRow } from "../model/overview";
@@ -138,10 +146,13 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     setSelections((prev) => ({ ...prev, [side]: s }));
   };
 
-  const rowOfLine = (side: Side, line: number): number => {
-    const inv = side === "a" ? rows.aRow : rows.bRow;
-    return inv.length ? inv[Math.min(line, inv.length - 1)] : 0;
-  };
+  const rowOfLine = useCallback(
+    (side: Side, line: number): number => {
+      const inv = side === "a" ? rows.aRow : rows.bRow;
+      return inv.length ? inv[Math.min(line, inv.length - 1)] : 0;
+    },
+    [rows],
+  );
 
   const selectAll = () => {
     const lines = linesOf(active);
@@ -246,7 +257,11 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     line: number;
     flash: number;
   } | null>(null);
-  useEffect(() => setLanded(null), [blocks]);
+  // A new diff clears the landed outline.
+  useEffect(() => {
+    void blocks;
+    setLanded(null);
+  }, [blocks]);
   const landedHere =
     landed &&
     blocks[landed.block] &&
@@ -274,7 +289,7 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
   const { onLandedChange } = options;
   useEffect(
     () => onLandedChange?.(landedHere ? { index: landedIndex, total: changeCount } : null),
-    [landedIndex, changeCount, !!landedHere, onLandedChange],
+    [landedIndex, changeCount, landedHere, onLandedChange],
   );
   useEffect(() => () => onLandedChange?.(null), [onLandedChange]);
 
