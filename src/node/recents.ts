@@ -79,10 +79,7 @@ export class RecentStore {
 }
 
 /** Whether a path is usable now, and which external drive (if any) it lives on. */
-export async function describePath(
-  path: string,
-  want: "file" | "dir",
-): Promise<RecentSide> {
+export async function describePath(path: string, want: "file" | "dir"): Promise<RecentSide> {
   const volume = volumeOf(path);
   let state: PathState = "available";
   if (volume && !(await exists(volume.root))) state = "unmounted";
