@@ -97,7 +97,9 @@ interface View {
  * and its result is only accepted if no edit has happened since it was requested.
  */
 export function useComparison(left: Source, right: Source, options: LineDiffOptions) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the document, not its parts: a newly opened file resets state, text edits must not
   const docA = useMemo(() => makeDoc(left.text), [left.id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the document, not its parts: a newly opened file resets state, text edits must not
   const docB = useMemo(() => makeDoc(right.text), [right.id]);
   const docs = useMemo<Docs>(() => ({ a: docA, b: docB }), [docA, docB]);
   const history = useMemo(() => new UndoHistory(), []);
@@ -106,26 +108,28 @@ export function useComparison(left: Source, right: Source, options: LineDiffOpti
   // Manual alignments. The ref is what edits transform synchronously; the state re-renders.
   const anchorsRef = useRef<Anchor[]>([]);
   const [anchors, setAnchorsState] = useState<Anchor[]>([]);
-  const setAnchors = (next: Anchor[]) => {
+  const setAnchors = useCallback((next: Anchor[]) => {
     anchorsRef.current = next;
     setAnchorsState(next);
-  };
+  }, []);
 
   // Where each side's history stood when it was opened or last saved. A side is unsaved
   // exactly when its history has moved from there, so undoing back to it makes it clean again.
   const savedAt = useRef<Record<Side, UndoEntry | null>>({ a: null, b: null });
 
   // A newly opened document invalidates that side's undo history and every alignment.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the document, not its parts: a newly opened file resets state, text edits must not
   useEffect(() => {
     history.dropSide("a");
     savedAt.current.a = null;
     setAnchors([]);
-  }, [docA, history]);
+  }, [docA, history, setAnchors]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the document, not its parts: a newly opened file resets state, text edits must not
   useEffect(() => {
     history.dropSide("b");
     savedAt.current.b = null;
     setAnchors([]);
-  }, [docB, history]);
+  }, [docB, history, setAnchors]);
 
   const timer = useRef<number | undefined>(undefined);
   const [input, setInput] = useState<DiffInput>(() => toInput(docs, []));
@@ -174,7 +178,7 @@ export function useComparison(left: Source, right: Source, options: LineDiffOpti
       );
       rerender();
     },
-    [docs],
+    [docs, setAnchors],
   );
 
   const edit = useCallback(
@@ -233,19 +237,19 @@ export function useComparison(left: Source, right: Source, options: LineDiffOpti
       setAnchors(addAnchor(anchorsRef.current, a, b));
       scheduleDiff(true);
     },
-    [scheduleDiff],
+    [scheduleDiff, setAnchors],
   );
   const unalign = useCallback(
     (side: Side, line: number) => {
       setAnchors(removeAnchor(anchorsRef.current, side, line));
       scheduleDiff(true);
     },
-    [scheduleDiff],
+    [scheduleDiff, setAnchors],
   );
   const clearAlignments = useCallback(() => {
     setAnchors([]);
     scheduleDiff(true);
-  }, [scheduleDiff]);
+  }, [scheduleDiff, setAnchors]);
 
   /** Marks a side as matching what is on disk (after saving it). */
   const markSaved = useCallback(

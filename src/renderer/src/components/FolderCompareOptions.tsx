@@ -106,6 +106,7 @@ export function FolderCompareOptions({
               </span>
             </button>
           ))}
+          {/* biome-ignore lint/a11y/useSemanticElements: a div separator keeps the existing menu styling; an hr would change the layout */}
           <div className="menu-separator" role="separator" />
           <button
             type="button"

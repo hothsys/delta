@@ -88,6 +88,7 @@ export function usePrettify(
   };
 
   const generation = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on each side's text and format only; the saved flag and id change on save and must not re-run it
   useEffect(() => {
     const gen = ++generation.current;
     if (!on || !kinds) {

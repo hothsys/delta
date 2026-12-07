@@ -100,6 +100,7 @@ export function StartScreen(props: StartScreenProps) {
                     >
                       <span
                         className="recent-icon"
+                        role="img"
                         aria-label={item.kind === "folders" ? "Folders" : "Files"}
                       >
                         {item.kind === "folders" ? "▦" : "▤"}

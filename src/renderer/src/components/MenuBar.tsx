@@ -64,6 +64,7 @@ export function MenuBar({ enabled, checked, onCommand }: MenuBarProps) {
     onCommand(item.command);
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the open menu only; choose and close are recreated each render but read nothing that changes
   useEffect(() => {
     if (open === null) return;
     const rows = SECTIONS[open].rows;
@@ -150,8 +151,11 @@ export function MenuBar({ enabled, checked, onCommand }: MenuBarProps) {
         >
           {SECTIONS[open].rows.map((row, i) =>
             row === "separator" ? (
+              // biome-ignore lint/a11y/useSemanticElements: a div separator keeps the existing menu styling; an hr would change the layout
+              // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity and the menu list is a constant that is never reordered
               <div key={`sep${i}`} className="menu-separator" role="separator" />
             ) : (
+              // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the role is menuitemcheckbox when checkbox is set, which supports aria-checked
               <button
                 key={row.command}
                 type="button"

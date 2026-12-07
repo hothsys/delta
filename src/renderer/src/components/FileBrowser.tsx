@@ -65,6 +65,7 @@ export function FileBrowser({ request, onDone }: FileBrowserProps) {
   };
 
   // Start in the folder of a suggested path, the last folder browsed, or home.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on mount by design: it picks the start folder from the request, which cannot change while the dialog is open
   useEffect(() => {
     void (async () => {
       const locs = await api.locations();
@@ -243,6 +244,7 @@ export function FileBrowser({ request, onDone }: FileBrowserProps) {
   const saveTarget = request.mode === "save" ? saveFolder() : null;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop only listens for Escape; the dialog inside it takes focus
     <div className="modal-backdrop" onKeyDown={(e) => e.key === "Escape" && onDone(null)}>
       <div
         className="modal file-browser"
@@ -344,6 +346,9 @@ export function FileBrowser({ request, onDone }: FileBrowserProps) {
                 const node = e.kind === "dir" ? tree[e.path] : undefined;
                 return (
                   <div key={e.path} role="presentation">
+                    {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-expanded marks a folder row in a tree-like list; the list handles the keys */}
+                    {/* biome-ignore lint/a11y/useFocusableInteractive: rows are not individually focusable; the list container owns focus and the arrow keys */}
+                    {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard selection is handled by the list container, not per row */}
                     <div
                       data-index={i}
                       role="option"
