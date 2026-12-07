@@ -35,6 +35,7 @@ export function LineDetails({ left, right, charWidth: cw, rowKey }: LineDetailsP
   const [width, setWidth] = useState(0);
 
   // When the row changes, scroll so its first difference is visible (or back to the start).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the row changes only; widths and lines change while scrolling and must not reset the scroll
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -84,9 +85,11 @@ export function LineDetails({ left, right, charWidth: cw, rowKey }: LineDetailsP
   };
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset would add a border and a legend to the strip
     <div
       className="line-details"
       ref={scrollRef}
+      role="group"
       aria-label="Line details"
       onScroll={(e) => {
         setHBand(Math.floor(e.currentTarget.scrollLeft / BAND_WIDTH));

@@ -180,6 +180,7 @@ export function FolderView(props: FolderViewProps) {
   }, []);
   const scrollKey = `${props.leftRoot}\0${props.rightRoot}`;
   // Restored on arrival, and after a full rescan (the list is hidden while it runs).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on whether a root exists, not on its value, so the scroll restore runs once a result arrives
   useLayoutEffect(() => {
     const el = listRef.current;
     const top = savedScroll.get(scrollKey);
@@ -194,6 +195,7 @@ export function FolderView(props: FolderViewProps) {
   );
 
   // Keep the selected row in view when it moves with the keyboard (it may not be rendered yet).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs only when the selection moves; rows change on every scan and must not scroll the list
   useEffect(() => {
     const el = listRef.current;
     const i = rows.findIndex((r) => r.node.relPath === selected);
@@ -338,9 +340,11 @@ export function FolderView(props: FolderViewProps) {
 
       {result && !result.ok && <div className="notice notice-error">{result.message}</div>}
 
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: scroll container with the list's keyboard handler; it is the focus target */}
       <div
         className="folder-list"
         ref={listRef}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the list takes focus so the arrow keys work
         tabIndex={0}
         onKeyDown={onKeyDown}
         onScroll={(e) => {
@@ -374,6 +378,8 @@ export function FolderView(props: FolderViewProps) {
         <div className="folder-rows" style={{ height: props.busy ? 0 : rows.length * FROW_HEIGHT }}>
           {!props.busy &&
             rows.slice(firstRow, lastRow).map(({ node, depth, isDir, expanded: open }, k) => (
+              // biome-ignore lint/a11y/noStaticElementInteractions: rows are driven by the list's keyboard handler; the click is the pointer path
+              // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard selection is handled by the list container, not per row
               <div
                 key={node.relPath}
                 style={{ top: (firstRow + k) * FROW_HEIGHT }}

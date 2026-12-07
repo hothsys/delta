@@ -62,6 +62,7 @@ export function useDiff(input: DiffInput, options: Omit<LineDiffOptions, "anchor
     if (next) send(next);
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on mount: it creates the worker, and send reads only refs
   useEffect(() => {
     const worker = new Worker(new URL("./diff.worker.ts", import.meta.url), { type: "module" });
     worker.onerror = () => sendWaiting();
@@ -101,6 +102,7 @@ export function useDiff(input: DiffInput, options: Omit<LineDiffOptions, "anchor
   }, []);
 
   const { whitespace, ignoreCase, ignoreComments, extension, minimal } = options;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on mount: it creates the worker, and send reads only refs
   useEffect(() => {
     const id = latest.current.id + 1;
     latest.current = { id, tag: input.tag };

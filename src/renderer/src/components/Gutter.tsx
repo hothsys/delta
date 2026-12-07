@@ -135,6 +135,7 @@ export function Gutter(props: GutterProps) {
 
   useImperativeHandle(handleRef, () => ({ draw }), [draw]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: theme is not read in the callback, but a theme change must redraw the canvas
   useEffect(() => {
     draw(getScrollTop());
   }, [draw, getScrollTop, theme]);
@@ -190,6 +191,7 @@ export function Gutter(props: GutterProps) {
     (e.target as HTMLElement).closest("button") !== null;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: pointer-only resize handle with a title; keyboard resizing is not offered
     <div
       className="gutter"
       title="Drag to resize the panes; double-click to reset"
