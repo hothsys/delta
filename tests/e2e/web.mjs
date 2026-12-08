@@ -28,7 +28,8 @@ const { app, BrowserWindow } = electron;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVER = join(ROOT, "dist/app/server/index.js");
 const PORT = 5990 + Math.floor(Math.random() * 9);
-const MOD = "meta";
+// The app maps its shortcuts to Command on macOS and to Control everywhere else.
+const MOD = process.platform === "darwin" ? "meta" : "control";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Fixtures ----------------------------------------------------------------------------
