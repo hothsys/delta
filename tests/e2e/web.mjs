@@ -147,7 +147,39 @@ async function waitFor(expr, ms = 8000) {
   }
   return false;
 }
+// Electron's sendInputEvent never reaches the page under xvfb (no window manager, no focus),
+// so on Linux the keys go through the DevTools protocol instead.
+const CDP_KEYS = {
+  Return: ["Enter", 13],
+  Backspace: ["Backspace", 8],
+  End: ["End", 35],
+  F5: ["F5", 116],
+  F7: ["F7", 118],
+};
+async function cdpKey(keyCode, modifiers) {
+  const dbg = win.webContents.debugger;
+  if (!dbg.isAttached()) dbg.attach("1.3");
+  const [name, vk] = CDP_KEYS[keyCode] ?? [keyCode, keyCode.toUpperCase().charCodeAt(0)];
+  const bits =
+    (modifiers.includes("alt") ? 1 : 0) |
+    (modifiers.includes("control") ? 2 : 0) |
+    (modifiers.includes("meta") ? 4 : 0) |
+    (modifiers.includes("shift") ? 8 : 0);
+  const printable = keyCode.length === 1 && !(bits & 6);
+  const base = { key: name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: bits };
+  await dbg.sendCommand("Input.dispatchKeyEvent", {
+    ...base,
+    type: printable ? "keyDown" : "rawKeyDown",
+    ...(printable ? { text: keyCode } : {}),
+  });
+  await dbg.sendCommand("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
+}
 async function key(keyCode, modifiers = []) {
+  if (process.platform === "linux") {
+    await cdpKey(keyCode, modifiers);
+    await sleep(60);
+    return;
+  }
   win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1 && !modifiers.includes("meta") && !modifiers.includes("control"))
     win.webContents.sendInputEvent({ type: "char", keyCode, modifiers });
