@@ -1,0 +1,46 @@
+# Runs the end-to-end suite (tests/e2e/web.mjs) on every pull request and on pushes to main:
+# the web build, then the real server driven through an Electron-hosted Chromium page, under
+# a virtual display (xvfb) on ubuntu-latest.
+#
+# Advisory for now, like tests.yml: it reports on every PR, and becomes a required
+# branch-protection check only after a few green runs. That flip is The Boss's call.
+#
+# Scope: a green ubuntu run does not verify the desktop app on Windows or Linux. Real
+# platform verification is a separate launch-readiness question.
+#
+# Flake policy: a test is never weakened to force green. A flaky spec gets its own issue
+# and is quarantined there.
+#
+# System packages: the runner image already carries most of what Electron's Chromium needs.
+# The list below is the explicit minimum, so a future runner image change does not silently
+# break the run. Sandbox: Ubuntu 24.04 blocks the unprivileged user namespaces Chromium's
+# sandbox needs, so Electron is started with --no-sandbox. The test only talks to a
+# temporary local server.
+name: E2E
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install the system packages Electron needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libxtst6
+      - run: npm ci
+      - run: xvfb-run -a npm run test:e2e -- --no-sandbox
