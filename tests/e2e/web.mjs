@@ -190,9 +190,11 @@ async function open(url) {
   await win.loadURL(url);
   await waitFor(`!!document.querySelector('.menubar')`);
   // Under xvfb there is no window manager to focus the window, so do it here.
-  win.show();
-  win.focus();
-  win.webContents.focus();
+  if (process.platform === "linux") {
+    win.show();
+    win.focus();
+    win.webContents.focus();
+  }
   await js(
     `window.__keys = []; addEventListener('keydown', (e) => window.__keys.push([e.key, e.ctrlKey, e.metaKey].join('|')), true)`,
   );
