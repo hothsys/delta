@@ -189,12 +189,21 @@ const fileStatus = (side) =>
 async function open(url) {
   await win.loadURL(url);
   await waitFor(`!!document.querySelector('.menubar')`);
+  // Under xvfb there is no window manager to focus the window, so do it here.
+  win.show();
+  win.focus();
+  win.webContents.focus();
+  await js(
+    `window.__keys = []; addEventListener('keydown', (e) => window.__keys.push([e.key, e.ctrlKey, e.metaKey].join('|')), true)`,
+  );
   await sleep(500);
 }
 /** Picks a file in the in-app file browser: go to its folder, then double-click it. */
 async function pickFile(path) {
-  if (!(await waitFor(`!!document.querySelector('.file-browser')`)))
-    throw new Error("the file browser did not open");
+  if (!(await waitFor(`!!document.querySelector('.file-browser')`))) {
+    const seen = await js("JSON.stringify(window.__keys)");
+    throw new Error(`the file browser did not open (keys seen: ${seen})`);
+  }
   await fill(".fb-path", dirname(path));
   await key("Return");
   const name = path.split("/").pop();
