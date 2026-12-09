@@ -11,7 +11,9 @@ const api = vi.hoisted(() => ({
   copyEntry: vi.fn(),
   cancelFolderCompare: vi.fn(() => Promise.resolve()),
   cancelCopy: vi.fn(() => Promise.resolve()),
-  watchFolders: vi.fn(() => Promise.resolve({ ok: true as const })),
+  watchFolders: vi.fn(
+    (): Promise<{ ok: true } | { ok: false; message: string }> => Promise.resolve({ ok: true }),
+  ),
   onFolderChanged: vi.fn(() => () => {}),
   onFolderProgress: vi.fn(() => () => {}),
   onCopyProgress: vi.fn(() => () => {}),
