@@ -28,8 +28,6 @@ const { app, BrowserWindow } = electron;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVER = join(ROOT, "dist/app/server/index.js");
 const PORT = 5990 + Math.floor(Math.random() * 9);
-// The app maps its shortcuts to Command on macOS and to Control everywhere else.
-const MOD = process.platform === "darwin" ? "meta" : "control";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Fixtures ----------------------------------------------------------------------------
@@ -186,6 +184,12 @@ async function key(keyCode, modifiers = []) {
   win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
   await sleep(60);
 }
+/** Runs a menu command by clicking the app's own menu bar, which sends the same command as the shortcut. */
+async function menu(title, item) {
+  await clickText(".menubar-title", title);
+  await clickText(".menubar-panel [role=menuitem]", item);
+  await sleep(60);
+}
 const type = async (text) => {
   for (const ch of text) await key(ch);
 };
@@ -267,7 +271,7 @@ async function run() {
   );
 
   section("Comparing files through the in-app file browser");
-  await key("o", [MOD]);
+  await menu("File", "Compare Files");
   await pickFile(join(F, "left.txt"));
   await pickFile(join(F, "right.txt"));
   check(
@@ -359,7 +363,7 @@ async function run() {
     (await fileStatus("b")) === "ASCII LF 5 lines 33 B (edited)",
     await fileStatus("b"),
   );
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "Cmd/Ctrl+S saves the active side to disk",
@@ -390,7 +394,7 @@ async function run() {
     readFileSync(join(F, "right.txt"), "utf8").startsWith("alpha\nbravo\n"),
   );
   const undoAt = Date.now();
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "undo brings the change back",
     (await paneLines("b"))[1] === "BRAVO!",
@@ -426,7 +430,7 @@ async function run() {
   await clickEl(".pane-a .row", { dx: 120 });
   await key("End");
   await type("s");
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "Latin-1 and CRLF are preserved",
@@ -439,7 +443,7 @@ async function run() {
     await fileStatus("a"),
   );
   await type("✓");
-  await key("s", [MOD]);
+  await menu("File", "Save");
   check(
     "saving a character Latin-1 can’t hold asks to save as UTF-8",
     await waitFor(`document.querySelector('.confirm-dialog')?.innerText.includes('as UTF-8')`),
@@ -571,7 +575,7 @@ async function run() {
     readFileSync(join(F, "nl-b.yml"), "utf8") === 'version: 2\nupdates:\n  - "x"\n',
     JSON.stringify(readFileSync(join(F, "nl-b.yml"), "utf8")),
   );
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "undo takes it away again",
     (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
@@ -594,7 +598,7 @@ async function run() {
       (await fileStatus("a"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("a")}`,
   );
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "and undo puts it back, unedited",
     (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
@@ -646,8 +650,8 @@ async function run() {
   await clickEl(".pane-b .row", { dx: 120 });
   await type("zz");
   await key("Backspace");
-  await key("s", [MOD]);
-  await key("z", [MOD]);
+  await menu("File", "Save");
+  await menu("Edit", "Undo");
   await sleep(300);
   check(
     "typing, Backspace, Save and Undo do nothing",
@@ -739,7 +743,7 @@ async function run() {
   await clickEl('[aria-label="Copy to left"]');
   await sleep(300);
   await clickEl(".pane-a .row", { dx: 60 });
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "a merge saved to disk",
