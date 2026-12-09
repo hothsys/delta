@@ -3,12 +3,6 @@ import { commentSyntaxForExtension, joinLines, type WhitespaceMode } from "../..
 import type {
   Command,
   ComparisonKind,
-  CopyProgress,
-  FolderChange,
-  FolderCompareMode,
-  FolderCompareResult,
-  FolderNode,
-  FolderProgress,
   LoadedFile,
   LogInfo,
   ReadResult,
@@ -16,9 +10,9 @@ import type {
   RecentList,
 } from "../../shared/api";
 import { commandForKey, isShortcutOnly } from "../../shared/menu";
-import { ContextMenu, type MenuItem } from "./components/ContextMenu";
+import { ContextMenu } from "./components/ContextMenu";
 import { DiffView, type DiffViewHandle } from "./components/DiffView";
-import { FolderView, type TreeSide } from "./components/FolderView";
+import { FolderView } from "./components/FolderView";
 import { LONG_LINE } from "./components/layout";
 import { MenuBar } from "./components/MenuBar";
 import { Notice, type NoticeState } from "./components/Notice";
@@ -33,44 +27,22 @@ import {
   isAsciiText,
   savedEolCounts,
 } from "./model/fileDetails";
-import { entriesToRecompare, patchTree } from "./model/folderTree";
 import type { Side } from "./model/rowModel";
 import { endsWithNewline, fileLineCount } from "./model/textEdit";
 import { api } from "./platform";
 import { prettifyAvailability } from "./prettify/kinds";
-import { newSourceId, type Source, useComparison } from "./useComparison";
+import { fromFile, newSourceId, type Source, sideName, useComparison } from "./useComparison";
+import { type Mode, useFolderComparison } from "./useFolderComparison";
 import { usePrettify } from "./usePrettify";
 import { useTheme } from "./useTheme";
 
-const SCAN_CANCELLED = "The folder comparison was cancelled.";
 const isMac = navigator.platform.toUpperCase().includes("MAC");
-const FOLDER_MODE_KEY = "delta.folderCompareBy";
-const FOLDER_AUTO_UPDATE_KEY = "delta.folderAutoUpdate";
-/** Without watching, folders are rescanned at most this often (and less, for slow scans). */
-const FOLDER_POLL_MS = 30_000;
 
 const emptySource = (side: Side): Source => ({
   id: newSourceId(),
   label: side === "a" ? "Left" : "Right",
   text: "",
 });
-
-const fromFile = (f: LoadedFile): Source => ({
-  id: newSourceId(),
-  label: f.name,
-  text: f.text,
-  file: {
-    path: f.path,
-    encoding: f.encoding,
-    eol: f.eol,
-    mtimeMs: f.mtimeMs,
-    size: f.size,
-    eolCounts: f.eolCounts,
-    asciiOnly: f.asciiOnly,
-  },
-});
-
-const sideName = (side: Side) => (side === "a" ? "left" : "right");
 
 /** File extension without the dot, lowercased, or `undefined` when the path has none. */
 const extensionOf = (path: string | undefined): string | undefined => {
@@ -100,9 +72,6 @@ const resolveCommentExtension = (
 /** How often the start screen re-checks whether recent paths (and their drives) are available. */
 const RECENTS_REFRESH_MS = 3000;
 
-/** What the window shows: the choice of comparison, two files, or two folders. */
-type Mode = "start" | "files" | "folders";
-
 export function App() {
   const [mode, setMode] = useState<Mode>("start");
   const [sources, setSources] = useState<Record<Side, Source>>(() => ({
@@ -124,31 +93,6 @@ export function App() {
   /** The find query in the toolbar, and the match the caret is on ("2 of 5"). */
   const [findQuery, setFindQuery] = useState("");
   const [findPosition, setFindPosition] = useState<{ index: number; total: number } | null>(null);
-
-  // Folder comparison. File comparisons opened from it can return to it.
-  const [roots, setRoots] = useState<{ left: string; right: string } | null>(null);
-  const [folderResult, setFolderResult] = useState<FolderCompareResult | null>(null);
-  const [folderBusy, setFolderBusy] = useState(false);
-  const [folderRefreshing, setFolderRefreshing] = useState(false);
-  /** Set when a file is saved after opening it from the folder comparison, whose result may now be out of date. */
-  const folderStale = useRef(false);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [hideSame, setHideSame] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [folderMode, setFolderMode] = useState<FolderCompareMode>(() => {
-    const saved = localStorage.getItem(FOLDER_MODE_KEY);
-    return saved === "size-date" || saved === "date" ? saved : "contents";
-  });
-  /** A file chosen with "Select for comparison", waiting for the file to compare it with. */
-  const [picked, setPicked] = useState<{
-    side: TreeSide;
-    relPath: string;
-    path: string;
-    name: string;
-  } | null>(null);
-  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(
-    null,
-  );
 
   /**
    * The extension whose comment syntax the comparison uses: the left file's
@@ -201,16 +145,6 @@ export function App() {
   const anyEdited = edited("a") || edited("b");
   useEffect(() => api.setUnsavedChanges(anyEdited), [anyEdited]);
 
-  const title =
-    mode === "files"
-      ? `${sources.a.label} ↔ ${sources.b.label} · Delta`
-      : mode === "folders" && roots
-        ? `${baseName(roots.left)} ↔ ${baseName(roots.right)} · Delta`
-        : "Delta";
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
-
   const confirmDiscard = async (sides: Side[]) => {
     const dirty = sides.filter(edited);
     if (dirty.length === 0) return true;
@@ -260,16 +194,38 @@ export function App() {
   const remember = (kind: ComparisonKind, left: string, right: string) =>
     void api.rememberComparison(kind, left, right);
 
+  // The folder comparison: both trees, copying across, watching and polling for outside changes.
+  // showFiles is defined after the hook (it closes the folders), so the hook gets it by ref.
+  const showFilesRef = useRef<(a: Source, b: Source, fromFolders?: boolean) => Promise<void>>(
+    async () => {},
+  );
+  const folders = useFolderComparison({
+    mode,
+    setMode,
+    setResumeMode,
+    setPrettyOn,
+    setNotice,
+    leaveFiles,
+    showFilesRef,
+    remember,
+    fileOrNotice,
+  });
+
+  const title =
+    mode === "files"
+      ? `${sources.a.label} ↔ ${sources.b.label} · Delta`
+      : mode === "folders" && folders.roots
+        ? `${baseName(folders.roots.left)} ↔ ${baseName(folders.roots.right)} · Delta`
+        : "Delta";
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+
   /** Shows two files side by side. `fromFolders` keeps the way back to the folder comparison. */
   const showFiles = async (a: Source, b: Source, fromFolders = false) => {
     if (!(await confirmDiscard(["a", "b"]))) return;
     if (!fromFolders) {
-      // A folder comparison still scanning is no longer wanted.
-      if (folderBusy || folderRefreshing) {
-        scanId.current++;
-        void api.cancelFolderCompare();
-      }
-      setRoots(null);
+      folders.closeFolders();
       // Files opened from inside a folder comparison are not listed separately.
       if (a.file && b.file) remember("files", a.file.path, b.file.path);
     }
@@ -284,6 +240,7 @@ export function App() {
     setSources({ a, b });
     setMode("files");
   };
+  showFilesRef.current = showFiles;
 
   /** Asks for a left and then a right file. Cancelling either leaves things as they were. */
   const compareFiles = async (preset?: LoadedFile) => {
@@ -345,7 +302,7 @@ export function App() {
     }
     // Only mark clean if nothing was typed while the write was in flight.
     if (doc.version === version) cmp.markSaved(side);
-    if (roots) folderStale.current = true;
+    if (folders.roots) folders.markStale();
     setSources((s) => ({
       ...s,
       [side]: {
@@ -421,439 +378,6 @@ export function App() {
   };
   useEffect(() => api.onFileChanged((p) => onFileChanged.current(p)), []);
 
-  // ---- Folders ---------------------------------------------------------------------------
-
-  const [folderProgress, setFolderProgress] = useState<FolderProgress | null>(null);
-  useEffect(() => api.onFolderProgress(setFolderProgress), []);
-  /** Identifies the latest scan, so a superseded one can't overwrite newer results. */
-  const scanId = useRef(0);
-
-  /** Compares the folders. `quiet` keeps the current list on screen until the new result arrives. */
-  const rescan = async (r = roots, mode = folderMode, quiet = false) => {
-    if (!r) return;
-    const id = ++scanId.current;
-    folderStale.current = false;
-    setFolderBusy(!quiet);
-    setFolderRefreshing(quiet);
-    setFolderProgress(null);
-    setNotice((n) => (n?.text === SCAN_CANCELLED ? null : n));
-    let result: FolderCompareResult;
-    try {
-      result = await api.compareFolders(r.left, r.right, mode);
-    } catch (err) {
-      // The request itself failed (the server stopped, say): never leave "Comparing…" up.
-      log.error("folders", "The folder comparison request failed", {}, err);
-      if (id === scanId.current) {
-        setFolderBusy(false);
-        setFolderRefreshing(false);
-        setNotice({
-          kind: "error",
-          text: `The folder comparison failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      }
-      return;
-    }
-    if (id !== scanId.current) return;
-    setFolderBusy(false);
-    setFolderRefreshing(false);
-    if (!result.ok && result.cancelled) {
-      // Keep whatever was on screen; the list explains how to scan again.
-      setNotice({ kind: "info", text: SCAN_CANCELLED });
-      return;
-    }
-    setFolderResult(result);
-  };
-
-  const changeFolderMode = (mode: FolderCompareMode) => {
-    log.info("folders", "Compare by changed", { mode });
-    setFolderMode(mode);
-    localStorage.setItem(FOLDER_MODE_KEY, mode);
-    void rescan(roots, mode);
-  };
-
-  const showFolders = async (r: { left: string; right: string }, fresh = true) => {
-    if (!(await leaveFiles())) return;
-    if (fresh) {
-      setExpanded(new Set());
-      setSelected(null);
-      setFolderResult(null);
-      setPicked(null);
-      remember("folders", r.left, r.right);
-    }
-    log.info("folders", fresh ? "Opened a folder comparison" : "Reopened the folder comparison", {
-      left: r.left,
-      right: r.right,
-      mode: folderMode,
-    });
-    setPrettyOn(false);
-    setResumeMode(null);
-    setRoots(r);
-    setMode("folders");
-    setNotice(null);
-    void rescan(r);
-  };
-
-  /** Asks for a left and then a right folder. */
-  const compareFolders = async () => {
-    const left = await api.openFolderDialog("Choose the left folder");
-    if (!left) return log.debug("folders", "No left folder chosen");
-    const right = await api.openFolderDialog("Choose the right folder");
-    if (!right) return log.debug("folders", "No right folder chosen");
-    showFolders({ left, right });
-  };
-
-  const browseFolder = async (side: TreeSide) => {
-    if (!roots) return;
-    const picked = await api.openFolderDialog(`Choose the ${side} folder`);
-    log.info("folders", picked ? `Chose another ${side} folder` : `No ${side} folder chosen`, {
-      path: picked ?? undefined,
-    });
-    if (picked) showFolders({ ...roots, [side]: picked });
-  };
-
-  /** Opens a file from the folder tree; a side where it does not exist yet can be saved to create it. */
-  const openFromFolders = async (node: FolderNode) => {
-    if (!roots) return;
-    if (node.left?.binary || node.right?.binary) {
-      log.info("folders", "Refused to compare a binary file", { relPath: node.relPath });
-      setNotice({
-        kind: "error",
-        text: `${node.name} is a binary file. Delta compares text files only.`,
-      });
-      return;
-    }
-    const read = async (root: string, present: boolean, side: Side): Promise<Source | null> => {
-      const path = api.joinPath(root, node.relPath);
-      if (!present) {
-        return {
-          id: newSourceId(),
-          label: `${node.name} (not in the ${sideName(side)} folder)`,
-          text: "",
-          missingPath: path,
-        };
-      }
-      const file = fileOrNotice(await api.readFile(path));
-      return file && fromFile(file);
-    };
-    const [a, b] = await Promise.all([
-      read(roots.left, !!node.left, "a"),
-      read(roots.right, !!node.right, "b"),
-    ]);
-    if (a && b) await showFiles(a, b, true);
-  };
-
-  /** The entry being copied (one copy at a time), and its progress. */
-  const [copying, setCopying] = useState<string | null>(null);
-  const [copyProgress, setCopyProgress] = useState<CopyProgress | null>(null);
-  useEffect(() => api.onCopyProgress(setCopyProgress), []);
-  /**
-   * The entry Delta itself is copying (and until when), so the folder watcher doesn't react to
-   * the copy's own thousands of changes: the quiet rescan after it covers them.
-   */
-  const ownCopy = useRef<{ relPath: string; until: number } | null>(null);
-
-  const copyInFolders = async (node: FolderNode, from: TreeSide) => {
-    if (!roots || copying !== null) return;
-    const to = from === "left" ? "right" : "left";
-    const target = from === "left" ? node.right : node.left;
-    if (target) {
-      const replacing = target.kind === "dir" ? "folder" : "file";
-      const source = from === "left" ? node.left : node.right;
-      const ok = await api.confirm({
-        message: `Replace the ${replacing} ${node.relPath} on the ${to} with the ${from} version?`,
-        detail:
-          target.kind === "dir" && source?.kind === "dir"
-            ? replaceFolderDetail(node, from)
-            : undefined,
-        confirmLabel: "Replace",
-      });
-      log.info("folders", ok ? "Replace confirmed" : "Replace cancelled", {
-        relPath: node.relPath,
-        from,
-      });
-      if (!ok) return;
-    }
-    setCopyProgress(null);
-    setCopying(node.relPath);
-    ownCopy.current = { relPath: node.relPath, until: Infinity };
-    let r: Awaited<ReturnType<typeof api.copyEntry>>;
-    try {
-      r = await api.copyEntry({
-        leftRoot: roots.left,
-        rightRoot: roots.right,
-        relPath: node.relPath,
-        from,
-      });
-    } finally {
-      setCopying(null);
-      // Its last changes reach the watcher a moment after it finishes.
-      ownCopy.current = { relPath: node.relPath, until: Date.now() + 3000 };
-    }
-    if (!r.ok && r.cancelled)
-      setNotice({
-        kind: "info",
-        text: `The copy of ${node.relPath} was cancelled; nothing was changed.`,
-      });
-    else if (!r.ok)
-      setNotice({ kind: "error", text: `Could not copy ${node.relPath}: ${r.message}` });
-    // Re-compare just what was copied and patch it into the list (milliseconds), instead of
-    // rescanning both folders, which on a large tree takes seconds and showed nothing meanwhile.
-    // If a scan is running, it waits and runs once that finishes.
-    pendingChanges.current.paths.add(node.relPath);
-    void applyChanges.current();
-  };
-
-  /** Compares any two files, keeping the way back to the folder comparison. */
-  const compareFilePaths = async (leftPath: string, rightPath: string) => {
-    const [l, r] = await Promise.all([api.readFile(leftPath), api.readFile(rightPath)]);
-    const left = fileOrNotice(l);
-    const right = fileOrNotice(r);
-    if (left && right) await showFiles(fromFile(left), fromFile(right), true);
-  };
-
-  /**
-   * Right-click menu for an entry in the folder tree. Every entry can be copied across; text
-   * files can also be compared with any other file, staying on the side they were clicked on.
-   */
-  const onEntryContextMenu = (node: FolderNode, clicked: TreeSide, x: number, y: number) => {
-    if (!roots) return;
-    const opposite: TreeSide = clicked === "left" ? "right" : "left";
-    const side = (clicked === "left" ? node.left : node.right) ? clicked : opposite;
-    const entry = side === "left" ? node.left : node.right;
-    if (!entry) return;
-    const path = api.joinPath(side === "left" ? roots.left : roots.right, node.relPath);
-    const items: MenuItem[] = [];
-    const copyItems: MenuItem[] = [
-      {
-        label: "Copy to the right ▶",
-        run: () => void copyInFolders(node, "left"),
-        disabled: !node.left || node.status === "same" || copying !== null,
-      },
-      {
-        label: "Copy to the left ◀",
-        run: () => void copyInFolders(node, "right"),
-        disabled: !node.right || node.status === "same" || copying !== null,
-      },
-    ];
-    if (entry.kind === "dir") {
-      setFolderMenu({ x, y, items: copyItems });
-      return;
-    }
-    if (entry.binary) {
-      items.push({
-        label: `${node.name} is a binary file and can't be compared`,
-        run: () => {},
-        disabled: true,
-      });
-    } else {
-      const counterpart = side === "left" ? node.right : node.left;
-      if (counterpart?.kind === "file" && !counterpart.binary) {
-        items.push({ label: "Compare left and right", run: () => void openFromFolders(node) });
-      }
-      if (picked && picked.path !== path) {
-        const p = picked;
-        items.push({
-          label: `Compare with “${p.name}” (${p.side})`,
-          run: () => {
-            setPicked(null);
-            setNotice(null);
-            // Files from different columns keep their columns; otherwise the selected one goes left.
-            if (p.side === "right" && side === "left") void compareFilePaths(path, p.path);
-            else void compareFilePaths(p.path, path);
-          },
-        });
-      }
-      items.push({
-        label: "Compare with a file…",
-        run: async () => {
-          const chosen = await api.openFileDialog(`Choose a file to compare with ${node.name}`);
-          const other = chosen && fileOrNotice(chosen);
-          if (!other) return;
-          if (side === "left") await compareFilePaths(path, other.path);
-          else await compareFilePaths(other.path, path);
-        },
-      });
-      items.push(
-        picked?.path === path
-          ? {
-              label: "Clear selection for comparison",
-              run: () => {
-                setPicked(null);
-                setNotice(null);
-              },
-            }
-          : {
-              label: `Select “${node.name}” for comparison`,
-              run: () => {
-                log.info("folders", "Selected a file for comparison", { path });
-                setPicked({ side, relPath: node.relPath, path, name: node.name });
-                setNotice({
-                  kind: "info",
-                  text: `“${node.name}” is selected. Right-click another file and choose Compare with “${node.name}”.`,
-                  actions: [
-                    {
-                      label: "Clear",
-                      run: () => {
-                        setPicked(null);
-                        setNotice(null);
-                      },
-                    },
-                  ],
-                });
-              },
-            },
-      );
-    }
-    setFolderMenu({ x, y, items: [...items, ...copyItems] });
-  };
-
-  /** Returns to the folder comparison as it was, rescanning in the background only if a file was saved. */
-  const backToFolders = async () => {
-    if (!roots || !(await leaveFiles())) return;
-    log.info("folders", "Back to the folder comparison", {
-      rescan: folderStale.current || undefined,
-    });
-    setPrettyOn(false);
-    if (!folderResult?.ok) return showFolders(roots, false);
-    setResumeMode(null);
-    setMode("folders");
-    setNotice(null);
-    if (folderStale.current && !watchingFolders.current) void rescan(roots, folderMode, true);
-  };
-
-  // ---- Keeping the folder comparison current ------------------------------------------------
-  //
-  // While a folder comparison is open (also while a file from it is shown), both roots are
-  // watched; changed entries are re-compared and patched into the tree in place, keeping
-  // expansion, selection and scroll. Too many at once, or anything unplaceable, means one
-  // quiet full rescan. Where watching isn't possible, a quiet rescan runs on a timer instead.
-
-  const [autoUpdate, setAutoUpdate] = useState(
-    () => localStorage.getItem(FOLDER_AUTO_UPDATE_KEY) !== "off",
-  );
-  const changeAutoUpdate = (on: boolean) => {
-    log.info("folders", on ? "Automatic updates on" : "Automatic updates off");
-    localStorage.setItem(FOLDER_AUTO_UPDATE_KEY, on ? "on" : "off");
-    setAutoUpdate(on);
-  };
-  /** Why outside changes aren't being watched for (and are checked on a timer instead). */
-  const [watchNote, setWatchNote] = useState<string | null>(null);
-  const watchingFolders = useRef(false);
-  const pendingChanges = useRef<{ paths: Set<string>; overflow: boolean }>({
-    paths: new Set(),
-    overflow: false,
-  });
-  const updatingFolders = useRef(false);
-  const latestFolderResult = useRef(folderResult);
-  latestFolderResult.current = folderResult;
-
-  // Watching starts once a scan has finished, and carries on if a later one fails: a compared
-  // folder that's deleted and put back (or replaced) brings the comparison back by itself.
-  const folderScanned = !!folderResult;
-  useEffect(() => {
-    setWatchNote(null);
-    if (!roots || !autoUpdate || !folderScanned) return;
-    let current = true;
-    void api
-      .watchFolders(roots)
-      .then((r) => {
-        if (!current) return;
-        watchingFolders.current = r.ok;
-        if (!r.ok)
-          setWatchNote(
-            `Not watching for changes made elsewhere (${r.message}), so the folders are rescanned periodically.`,
-          );
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-      watchingFolders.current = false;
-      void api.watchFolders(null).catch(() => {});
-    };
-  }, [roots, autoUpdate, folderScanned]);
-
-  /** Applies the outside changes collected so far, unless a scan or another update is running. */
-  const applyFolderChanges = async () => {
-    if (!roots || updatingFolders.current || folderBusy || folderRefreshing) return;
-    const { paths, overflow } = pendingChanges.current;
-    if (!overflow && paths.size === 0) return;
-    pendingChanges.current = { paths: new Set(), overflow: false };
-    const entries = overflow ? [""] : entriesToRecompare([...paths]);
-    const current = latestFolderResult.current;
-    if (!current?.ok || entries[0] === "") {
-      log.info("folders", "Many changes made elsewhere: scanning again", { overflow });
-      return void rescan(roots, folderMode, true);
-    }
-    updatingFolders.current = true;
-    setFolderRefreshing(true);
-    const id = scanId.current;
-    let scanAgain = false;
-    try {
-      const r = await api.compareFolderEntries(roots.left, roots.right, entries, folderMode);
-      // A full scan started meanwhile covers these changes.
-      if (id !== scanId.current) return;
-      const base = latestFolderResult.current;
-      const root = r.ok && base?.ok ? patchTree(base.root, r.updates) : null;
-      if (!root || !base?.ok) scanAgain = true;
-      else {
-        setFolderResult({ ...base, root });
-        log.info("folders", "Updated after changes made elsewhere", { entries: entries.length });
-      }
-    } catch {
-      scanAgain = true;
-    } finally {
-      updatingFolders.current = false;
-      setFolderRefreshing(false);
-    }
-    if (scanAgain) void rescan(roots, folderMode, true);
-  };
-
-  /** This render's `applyFolderChanges`, for callers that started in an earlier render (a copy). */
-  const applyChanges = useRef(applyFolderChanges);
-  applyChanges.current = applyFolderChanges;
-
-  const onFolderChange = useRef<(change: FolderChange) => void>(() => {});
-  onFolderChange.current = (change: FolderChange) => {
-    if ("error" in change) {
-      watchingFolders.current = false;
-      setWatchNote(
-        `Stopped watching for changes made elsewhere (${change.error}), so the folders are rescanned periodically.`,
-      );
-      return;
-    }
-    // Changes from Delta's own copy are covered by the rescan that follows it.
-    const own =
-      ownCopy.current && Date.now() < ownCopy.current.until ? ownCopy.current.relPath : null;
-    const ours = (p: string) => own !== null && (p === own || p.startsWith(`${own}/`));
-    if ("overflow" in change) {
-      if (own === null) pendingChanges.current.overflow = true;
-    } else for (const p of change.paths) if (!ours(p)) pendingChanges.current.paths.add(p);
-    void applyFolderChanges();
-  };
-  useEffect(() => api.onFolderChanged((c) => onFolderChange.current(c)), []);
-  // Changes that arrived during a scan or an update are applied once it finishes.
-  // The ref holds this render's function; the plain function is re-created each render.
-  useEffect(() => {
-    if (!folderBusy && !folderRefreshing) void applyChanges.current();
-  }, [folderBusy, folderRefreshing]);
-
-  // Without watching: a quiet rescan on a timer while the folder list is showing, less often
-  // for folders that take long to scan.
-  const pollFolders = useRef(() => {});
-  pollFolders.current = () => {
-    if (roots && mode === "folders" && !document.hidden && !folderBusy && !folderRefreshing)
-      void rescan(roots, folderMode, true);
-  };
-  const lastScanMs = folderResult?.ok ? folderResult.elapsedMs : 0;
-  useEffect(() => {
-    if (!watchNote || !autoUpdate) return;
-    const timer = window.setInterval(
-      () => pollFolders.current(),
-      Math.max(FOLDER_POLL_MS, 10 * lastScanMs),
-    );
-    return () => window.clearInterval(timer);
-  }, [watchNote, autoUpdate, lastScanMs]);
-
   // ---- Home and recent comparisons -------------------------------------------------------
 
   const goHome = () => {
@@ -868,7 +392,7 @@ export function App() {
     log.info("app", "Resumed the folder comparison");
     setResumeMode(null);
     setMode("folders");
-    if (folderStale.current && !watchingFolders.current) void rescan(roots, folderMode, true);
+    folders.rescanIfStale();
   };
 
   /** Back to a file comparison left open from Home; says so if a file changed on disk meanwhile. */
@@ -905,7 +429,8 @@ export function App() {
 
   const openRecent = async (item: RecentComparison) => {
     log.info("app", "Opened a recent comparison", { kind: item.kind });
-    if (item.kind === "folders") showFolders({ left: item.left.path, right: item.right.path });
+    if (item.kind === "folders")
+      void folders.showFolders({ left: item.left.path, right: item.right.path });
     else await openPaths([item.left.path, item.right.path]);
   };
 
@@ -925,7 +450,7 @@ export function App() {
   const openPaths = async (paths: string[]) => {
     const kinds = await Promise.all(paths.slice(0, 2).map((p) => api.pathKind(p)));
     if (paths.length >= 2 && kinds[0] === "dir" && kinds[1] === "dir")
-      return showFolders({ left: paths[0], right: paths[1] });
+      return void folders.showFolders({ left: paths[0], right: paths[1] });
     if (paths.length >= 2 && kinds[0] === "file" && kinds[1] === "file") {
       const [l, r] = await Promise.all([api.readFile(paths[0]), api.readFile(paths[1])]);
       const left = fileOrNotice(l);
@@ -964,7 +489,7 @@ export function App() {
       case "compare-files":
         return void compareFiles();
       case "compare-folders":
-        return void compareFolders();
+        return void folders.compareFolders();
       case "save":
         return void save(view.current?.activeSide() ?? "a");
       case "save-as":
@@ -974,7 +499,7 @@ export function App() {
       case "save-right":
         return void save("b");
       case "refresh":
-        return void (mode === "folders" ? rescan() : reload());
+        return void (mode === "folders" ? folders.rescan() : reload());
       case "undo":
         return view.current?.undo();
       case "redo":
@@ -1158,7 +683,7 @@ export function App() {
         return true;
       case "refresh":
         return mode === "folders"
-          ? !!roots && !folderBusy && !folderRefreshing
+          ? !!folders.roots && !folders.folderBusy && !folders.folderRefreshing
           : mode === "files" && !!(sources.a.file || sources.b.file);
       case "toggle-prettify":
         return mode === "files" && (availability.ok || prettyOn);
@@ -1215,8 +740,8 @@ export function App() {
   // Paths named on the command line: `delta a.txt b.txt` or `delta dirA dirB`.
   const launched = useRef(false);
   // The launch effect runs once; the refs always hold this render's handlers.
-  const showFoldersRef = useRef(showFolders);
-  showFoldersRef.current = showFolders;
+  const showFoldersRef = useRef(folders.showFolders);
+  showFoldersRef.current = folders.showFolders;
   const openPathsRef = useRef(openPaths);
   openPathsRef.current = openPaths;
   useEffect(() => {
@@ -1257,55 +782,61 @@ export function App() {
       onCommand={(c) => onCommand.current(c)}
     />
   );
-  if (mode === "folders" && roots) {
+  if (mode === "folders" && folders.roots) {
     return (
       <div className="app">
         {menuBar}
         <FolderView
-          leftRoot={roots.left}
-          rightRoot={roots.right}
-          result={folderResult}
-          busy={folderBusy}
-          refreshing={folderRefreshing}
-          autoUpdate={autoUpdate}
-          onAutoUpdateChange={changeAutoUpdate}
-          watchNote={autoUpdate ? watchNote : null}
-          expanded={expanded}
-          onExpandedChange={setExpanded}
-          hideSame={hideSame}
+          leftRoot={folders.roots.left}
+          rightRoot={folders.roots.right}
+          result={folders.folderResult}
+          busy={folders.folderBusy}
+          refreshing={folders.folderRefreshing}
+          autoUpdate={folders.autoUpdate}
+          onAutoUpdateChange={folders.changeAutoUpdate}
+          watchNote={folders.autoUpdate ? folders.watchNote : null}
+          expanded={folders.expanded}
+          onExpandedChange={folders.setExpanded}
+          hideSame={folders.hideSame}
           onHideSameChange={(hide) => {
             log.info("folders", hide ? "Hiding identical entries" : "Showing identical entries");
-            setHideSame(hide);
+            folders.setHideSame(hide);
           }}
-          selected={selected}
-          onSelect={setSelected}
-          onBrowse={(side) => void browseFolder(side)}
+          selected={folders.selected}
+          onSelect={folders.setSelected}
+          onBrowse={(side) => void folders.browseFolder(side)}
           onRescan={() => {
             log.info("folders", "Rescan");
-            void rescan();
+            void folders.rescan();
           }}
-          compareMode={folderMode}
-          onCompareModeChange={changeFolderMode}
-          progress={folderProgress}
+          compareMode={folders.folderMode}
+          onCompareModeChange={folders.changeFolderMode}
+          progress={folders.folderProgress}
           onCancel={() => {
             log.info("folders", "Cancel pressed");
             void api.cancelFolderCompare();
           }}
-          onOpen={(node) => void openFromFolders(node)}
-          onCopy={(node, from) => void copyInFolders(node, from)}
+          onOpen={(node) => void folders.openFromFolders(node)}
+          onCopy={(node, from) => void folders.copyInFolders(node, from)}
           copying={
-            copying !== null
-              ? { relPath: copying, progress: copyProgress, onCancel: () => void api.cancelCopy() }
+            folders.copying !== null
+              ? {
+                  relPath: folders.copying,
+                  progress: folders.copyProgress,
+                  onCancel: () => void api.cancelCopy(),
+                }
               : null
           }
-          onEntryContextMenu={onEntryContextMenu}
-          pickedKey={picked ? `${picked.side}:${picked.relPath}` : null}
+          onEntryContextMenu={folders.onEntryContextMenu}
+          pickedKey={folders.picked ? `${folders.picked.side}:${folders.picked.relPath}` : null}
           onHome={goHome}
           theme={theme}
           onThemeChange={changeTheme}
           notice={noticeBar}
         />
-        {folderMenu && <ContextMenu {...folderMenu} onClose={() => setFolderMenu(null)} />}
+        {folders.folderMenu && (
+          <ContextMenu {...folders.folderMenu} onClose={() => folders.setFolderMenu(null)} />
+        )}
       </div>
     );
   }
@@ -1317,14 +848,17 @@ export function App() {
         {noticeBar}
         <StartScreen
           onCompareFiles={() => void compareFiles()}
-          onCompareFolders={() => void compareFolders()}
+          onCompareFolders={() => void folders.compareFolders()}
           recents={recents.items}
           homeDir={recents.homeDir}
           onOpenRecent={(item) => void openRecent(item)}
           onForgetRecent={(item) => void forgetRecent(item)}
           resume={
-            resumeMode === "folders" && roots
-              ? { label: `${baseName(roots.left)} ↔ ${baseName(roots.right)}`, run: resumeFolders }
+            resumeMode === "folders" && folders.roots
+              ? {
+                  label: `${baseName(folders.roots.left)} ↔ ${baseName(folders.roots.right)}`,
+                  run: resumeFolders,
+                }
               : resumeMode === "files"
                 ? {
                     label: `${sources.a.label} ↔ ${sources.b.label}`,
@@ -1344,7 +878,7 @@ export function App() {
       {menuBar}
       <Toolbar
         onHome={goHome}
-        onBackToFolders={roots ? backToFolders : undefined}
+        onBackToFolders={folders.roots ? folders.backToFolders : undefined}
         whitespace={whitespace}
         onWhitespaceChange={(w) => {
           log.info("view", "Whitespace option changed", { whitespace: w });
@@ -1447,36 +981,6 @@ export function App() {
       )}
     </div>
   );
-}
-
-/**
- * What replacing a folder will do, for the confirmation: the destination will match the source,
- * and anything only on the destination side is deleted, named so it's never a surprise.
- */
-function replaceFolderDetail(node: FolderNode, from: TreeSide): string {
-  const to = from === "left" ? "right" : "left";
-  const onlyOnTarget: string[] = [];
-  const walk = (n: FolderNode) => {
-    for (const c of n.children ?? []) {
-      const inSource = from === "left" ? c.left : c.right;
-      const inTarget = from === "left" ? c.right : c.left;
-      // A folder only on the target goes with everything in it; list the folder, not its contents.
-      if (inTarget && !inSource)
-        onlyOnTarget.push(
-          c.relPath.slice(node.relPath.length + 1) + (inTarget.kind === "dir" ? "/" : ""),
-        );
-      else if (inSource && inTarget && c.children) walk(c);
-    }
-  };
-  walk(node);
-  const match = `Afterwards the ${to} folder matches the ${from} one exactly; changed files are overwritten.`;
-  if (onlyOnTarget.length === 0) return match;
-  const shown =
-    onlyOnTarget.slice(0, 5).join(", ") +
-    (onlyOnTarget.length > 5 ? ` and ${onlyOnTarget.length - 5} more` : "");
-  const items =
-    onlyOnTarget.length === 1 ? "This item is" : `These ${onlyOnTarget.length} items are`;
-  return `${match} ${items} only on the ${to} and will be deleted: ${shown}.`;
 }
 
 const MINIFIED_HINT =
