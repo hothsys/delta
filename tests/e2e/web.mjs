@@ -187,6 +187,7 @@ async function key(keyCode, modifiers = []) {
 /** Runs a menu command by clicking the app's own menu bar, which sends the same command as the shortcut. */
 async function menu(title, item) {
   await clickText(".menubar-title", title);
+  await waitFor(`!!document.querySelector('.menubar-panel')`);
   await clickText(".menubar-panel [role=menuitem]", item);
   await sleep(60);
 }
@@ -243,7 +244,10 @@ async function pickFile(path) {
     throw new Error(`the file browser did not open (keys seen: ${seen})`);
   }
   await fill(".fb-path", dirname(path));
-  await key("Return");
+  // Enter goes to the field as a page event: no key has to cross the OS to reach the window.
+  await js(
+    `document.querySelector('.fb-path').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
+  );
   const name = path.split("/").pop();
   await waitFor(
     `[...document.querySelectorAll('.fb-row .fb-name')].some((n) => n.innerText === ${JSON.stringify(name)})`,
