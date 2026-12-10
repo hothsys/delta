@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Anchor, DiffBlock, LineDiffOptions, SplitText } from "../../engine";
-import type { EolCounts, LineEnding, TextEncoding } from "../../shared/api";
+import type { EolCounts, LineEnding, LoadedFile, TextEncoding } from "../../shared/api";
 import { addAnchor, removeAnchor, transformAnchors } from "./model/anchors";
 import { patchRows, type RowModel, type Side } from "./model/rowModel";
 import { applyOp, type EditOp, editorLines, invertOp, type Selection } from "./model/textEdit";
@@ -60,6 +60,25 @@ export interface Source {
 
 let sourceCounter = 0;
 export const newSourceId = () => ++sourceCounter;
+
+/** A Source for a file read from disk, keeping what saving it back needs. */
+export const fromFile = (f: LoadedFile): Source => ({
+  id: newSourceId(),
+  label: f.name,
+  text: f.text,
+  file: {
+    path: f.path,
+    encoding: f.encoding,
+    eol: f.eol,
+    mtimeMs: f.mtimeMs,
+    size: f.size,
+    eolCounts: f.eolCounts,
+    asciiOnly: f.asciiOnly,
+  },
+});
+
+/** A side's name for messages to the user. */
+export const sideName = (side: Side) => (side === "a" ? "left" : "right");
 
 /** Re-diff once typing has paused this long. */
 export const REDIFF_DELAY_MS = 300;
