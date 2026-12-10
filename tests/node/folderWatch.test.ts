@@ -183,6 +183,30 @@ describe("watchFolders", () => {
     ).toBe(true);
   }, 15000);
 
+  // Moving a compared folder aside (rename, not delete) is reported differently per system:
+  // Linux sends one nameless event and the old watch then goes silent.
+  it("when a compared folder is moved aside, rescans, and watches it again once it is back", async () => {
+    const { left, right } = roots();
+    const away = join(right, "../moved-aside");
+    const sub = subscriber();
+    opened.push(sub.s);
+    watchFolders(sub.s, [left, right]);
+    await new Promise((r) => setTimeout(r, 200));
+    renameSync(right, away);
+    expect(await until(() => sub.batches.some((b) => "overflow" in b))).toBe(true);
+    renameSync(away, right);
+    expect(
+      await until(
+        () => sub.batches.filter((b) => "overflow" in b).length >= 2,
+        MISSING_ROOT_POLL_MS + 3000,
+      ),
+    ).toBe(true);
+    writeFileSync(join(right, "again.txt"), "x");
+    expect(
+      await until(() => sub.batches.some((b) => "paths" in b && b.paths.includes("again.txt"))),
+    ).toBe(true);
+  }, 15000);
+
   it("when a compared folder is deleted, rescans, then rescans again once it is back", async () => {
     const { left, right } = roots();
     const sub = subscriber();

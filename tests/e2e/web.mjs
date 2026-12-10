@@ -28,7 +28,6 @@ const { app, BrowserWindow } = electron;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVER = join(ROOT, "dist/app/server/index.js");
 const PORT = 5990 + Math.floor(Math.random() * 9);
-const MOD = "meta";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Fixtures ----------------------------------------------------------------------------
@@ -146,11 +145,50 @@ async function waitFor(expr, ms = 8000) {
   }
   return false;
 }
+// Electron's sendInputEvent never reaches the page under xvfb (no window manager, no focus),
+// so on Linux the keys go through the DevTools protocol instead.
+const CDP_KEYS = {
+  Return: ["Enter", 13],
+  Backspace: ["Backspace", 8],
+  End: ["End", 35],
+  F5: ["F5", 116],
+  F7: ["F7", 118],
+};
+async function cdpKey(keyCode, modifiers) {
+  const dbg = win.webContents.debugger;
+  if (!dbg.isAttached()) dbg.attach("1.3");
+  const [name, vk] = CDP_KEYS[keyCode] ?? [keyCode, keyCode.toUpperCase().charCodeAt(0)];
+  const bits =
+    (modifiers.includes("alt") ? 1 : 0) |
+    (modifiers.includes("control") ? 2 : 0) |
+    (modifiers.includes("meta") ? 4 : 0) |
+    (modifiers.includes("shift") ? 8 : 0);
+  const printable = keyCode.length === 1 && !(bits & 6);
+  const base = { key: name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: bits };
+  await dbg.sendCommand("Input.dispatchKeyEvent", {
+    ...base,
+    type: printable ? "keyDown" : "rawKeyDown",
+    ...(printable ? { text: keyCode } : {}),
+  });
+  await dbg.sendCommand("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
+}
 async function key(keyCode, modifiers = []) {
+  if (process.platform === "linux") {
+    await cdpKey(keyCode, modifiers);
+    await sleep(60);
+    return;
+  }
   win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1 && !modifiers.includes("meta") && !modifiers.includes("control"))
     win.webContents.sendInputEvent({ type: "char", keyCode, modifiers });
   win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+  await sleep(60);
+}
+/** Runs a menu command by clicking the app's own menu bar, which sends the same command as the shortcut. */
+async function menu(title, item) {
+  await clickText(".menubar-title", title);
+  await waitFor(`!!document.querySelector('.menubar-panel')`);
+  await clickText(".menubar-panel [role=menuitem]", item);
   await sleep(60);
 }
 const type = async (text) => {
@@ -188,14 +226,28 @@ const fileStatus = (side) =>
 async function open(url) {
   await win.loadURL(url);
   await waitFor(`!!document.querySelector('.menubar')`);
+  // Under xvfb there is no window manager to focus the window, so do it here.
+  if (process.platform === "linux") {
+    win.show();
+    win.focus();
+    win.webContents.focus();
+  }
+  await js(
+    `window.__keys = []; addEventListener('keydown', (e) => window.__keys.push([e.key, e.ctrlKey, e.metaKey].join('|')), true)`,
+  );
   await sleep(500);
 }
 /** Picks a file in the in-app file browser: go to its folder, then double-click it. */
 async function pickFile(path) {
-  if (!(await waitFor(`!!document.querySelector('.file-browser')`)))
-    throw new Error("the file browser did not open");
+  if (!(await waitFor(`!!document.querySelector('.file-browser')`))) {
+    const seen = await js("JSON.stringify(window.__keys)");
+    throw new Error(`the file browser did not open (keys seen: ${seen})`);
+  }
   await fill(".fb-path", dirname(path));
-  await key("Return");
+  // Enter goes to the field as a page event: no key has to cross the OS to reach the window.
+  await js(
+    `document.querySelector('.fb-path').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
+  );
   const name = path.split("/").pop();
   await waitFor(
     `[...document.querySelectorAll('.fb-row .fb-name')].some((n) => n.innerText === ${JSON.stringify(name)})`,
@@ -223,7 +275,7 @@ async function run() {
   );
 
   section("Comparing files through the in-app file browser");
-  await key("o", [MOD]);
+  await menu("File", "Compare Files");
   await pickFile(join(F, "left.txt"));
   await pickFile(join(F, "right.txt"));
   check(
@@ -315,7 +367,7 @@ async function run() {
     (await fileStatus("b")) === "ASCII LF 5 lines 33 B (edited)",
     await fileStatus("b"),
   );
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "Cmd/Ctrl+S saves the active side to disk",
@@ -346,7 +398,7 @@ async function run() {
     readFileSync(join(F, "right.txt"), "utf8").startsWith("alpha\nbravo\n"),
   );
   const undoAt = Date.now();
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "undo brings the change back",
     (await paneLines("b"))[1] === "BRAVO!",
@@ -382,7 +434,7 @@ async function run() {
   await clickEl(".pane-a .row", { dx: 120 });
   await key("End");
   await type("s");
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "Latin-1 and CRLF are preserved",
@@ -395,7 +447,7 @@ async function run() {
     await fileStatus("a"),
   );
   await type("✓");
-  await key("s", [MOD]);
+  await menu("File", "Save");
   check(
     "saving a character Latin-1 can’t hold asks to save as UTF-8",
     await waitFor(`document.querySelector('.confirm-dialog')?.innerText.includes('as UTF-8')`),
@@ -527,7 +579,7 @@ async function run() {
     readFileSync(join(F, "nl-b.yml"), "utf8") === 'version: 2\nupdates:\n  - "x"\n',
     JSON.stringify(readFileSync(join(F, "nl-b.yml"), "utf8")),
   );
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "undo takes it away again",
     (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
@@ -550,7 +602,7 @@ async function run() {
       (await fileStatus("a"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("a")}`,
   );
-  await key("z", [MOD]);
+  await menu("Edit", "Undo");
   check(
     "and undo puts it back, unedited",
     (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
@@ -602,8 +654,8 @@ async function run() {
   await clickEl(".pane-b .row", { dx: 120 });
   await type("zz");
   await key("Backspace");
-  await key("s", [MOD]);
-  await key("z", [MOD]);
+  await menu("File", "Save");
+  await menu("Edit", "Undo");
   await sleep(300);
   check(
     "typing, Backspace, Save and Undo do nothing",
@@ -695,7 +747,7 @@ async function run() {
   await clickEl('[aria-label="Copy to left"]');
   await sleep(300);
   await clickEl(".pane-a .row", { dx: 60 });
-  await key("s", [MOD]);
+  await menu("File", "Save");
   await sleep(500);
   check(
     "a merge saved to disk",

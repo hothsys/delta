@@ -138,8 +138,10 @@ export function watchFolders(owner: FolderChangeSubscriber, roots: string[] | nu
   };
 
   const noted = (filename: string | null) => {
-    if (filename === null)
-      overflow = true; // the system couldn't say what changed
+    // null: the system couldn't say what changed. "": the root itself was moved or deleted,
+    // which Linux reports nameless (and the old watch then goes silent), so the batch must
+    // reach checkRoots for the root's new state to be found and watched again.
+    if (filename === null || filename === "") overflow = true;
     else {
       const parts = filename.split(/[\\/]/).filter(Boolean);
       if (parts.length === 0 || parts.some((p) => IGNORED_NAMES.has(p) || isDeltaScratch(p)))
