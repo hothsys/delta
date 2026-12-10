@@ -43,4 +43,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libxtst6
       - run: npm ci
-      - run: xvfb-run -a npm run test:e2e -- --no-sandbox
+      # TEMPORARY stopgap for the e2e flake (delta#91): one retry while the suite is
+      # deflaked. Remove once the suite stays green for a few runs; a retry that stays
+      # masks the next flake the same way.
+      - name: Run the e2e suite (one retry, temporary)
+        run: |
+          xvfb-run -a npm run test:e2e -- --no-sandbox || {
+            echo "::warning::e2e failed; one retry (temporary stopgap, delta#91)"
+            xvfb-run -a npm run test:e2e -- --no-sandbox
+          }

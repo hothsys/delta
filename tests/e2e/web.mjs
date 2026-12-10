@@ -101,9 +101,16 @@ writeFileSync(join(GONE, "a.txt"), "a\n");
 
 let failures = 0;
 let passes = 0;
+// Rolling buffer of the renderer console, printed when a check fails: silent flakes
+// are the ones that eat the most time (delta#91).
+const consoleLines = [];
 const check = (name, ok, detail = "") => {
   ok ? passes++ : failures++;
   console.log(`${ok ? "  ✓" : "  ✗"} ${name}${!ok && detail ? `  (${detail})` : ""}`);
+  if (!ok && consoleLines.length) {
+    console.log("    renderer console, most recent lines:");
+    for (const l of consoleLines.slice(-15)) console.log(`    ${l}`);
+  }
 };
 const section = (name) => console.log(`\n${name}`);
 
@@ -141,6 +148,19 @@ async function waitFor(expr, ms = 8000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
     if (await js(expr).catch(() => false)) return true;
+    await sleep(50);
+  }
+  return false;
+}
+/** Polls a file on disk until its contents satisfy pred: saves land asynchronously. */
+async function waitForFile(path, pred, ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try {
+      if (pred(readFileSync(path, "utf8"))) return true;
+    } catch {
+      // not written yet
+    }
     await sleep(50);
   }
   return false;
@@ -303,7 +323,8 @@ async function run() {
   await key("F7");
   check(
     "F7 goes to the first difference",
-    (await js(`document.querySelector('.detail-b .detail-ln')?.innerText`)) === "2",
+    await waitFor(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`),
+    await js(`document.querySelector('.detail-b .detail-ln')?.innerText`),
   );
   // The line number shown in the strip, from whichever side has a line on that row.
   const detailLine = () =>
@@ -311,6 +332,9 @@ async function run() {
       `document.querySelector('.detail-b .detail-ln')?.innerText || document.querySelector('.detail-a .detail-ln')?.innerText`,
     );
   await clickEl('[aria-label="Next difference"]');
+  await waitFor(
+    `(document.querySelector('.detail-b .detail-ln')?.innerText || document.querySelector('.detail-a .detail-ln')?.innerText) !== '2'`,
+  );
   const afterNext = await detailLine();
   check(
     "the toolbar ↓ arrow goes to the next difference",
@@ -318,11 +342,18 @@ async function run() {
     afterNext,
   );
   await clickEl('[aria-label="Previous difference"]');
-  check("and ↑ goes back to the previous one", (await detailLine()) === "2", await detailLine());
+  check(
+    "and ↑ goes back to the previous one",
+    await waitFor(
+      `(document.querySelector('.detail-b .detail-ln')?.innerText || document.querySelector('.detail-a .detail-ln')?.innerText) === '2'`,
+    ),
+    await detailLine(),
+  );
   check(
     "the difference landed on is outlined in both panes, and counted",
-    (await js(`document.querySelectorAll('.diff-landed').length`)) === 2 &&
-      (await stats())?.startsWith("1 of 3 differences"),
+    await waitFor(
+      `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`,
+    ),
     await stats(),
   );
   await clickEl(".pane-b .row", { dx: 120 }); // line 1, outside the difference
@@ -364,26 +395,29 @@ async function run() {
   );
   check(
     "the status line shows the encoding, line endings, lines and size, marked edited",
-    (await fileStatus("b")) === "ASCII LF 5 lines 33 B (edited)",
+    await waitFor(
+      `document.querySelector('.file-status-b')?.innerText.replace(/\\s+/g, ' ').trim() === 'ASCII LF 5 lines 33 B (edited)'`,
+    ),
     await fileStatus("b"),
   );
   await menu("File", "Save");
-  await sleep(500);
   check(
     "Cmd/Ctrl+S saves the active side to disk",
-    readFileSync(join(F, "right.txt"), "utf8") === "alpha\nBRAVO!\ncharlie\necho\nfoxtrot\n",
+    await waitForFile(join(F, "right.txt"), (c) => c === "alpha\nBRAVO!\ncharlie\necho\nfoxtrot\n"),
     JSON.stringify(readFileSync(join(F, "right.txt"), "utf8")),
   );
   check(
     "saving clears the edited mark",
-    !(await js(`!!document.querySelector('.pane-header .edited')`)),
+    await waitFor(`!document.querySelector('.pane-header .edited')`),
   );
   check(
     "and the status line shows the saved size",
-    (await fileStatus("b")) === "ASCII LF 5 lines 34 B",
+    await waitFor(
+      `document.querySelector('.file-status-b')?.innerText.replace(/\\s+/g, ' ').trim() === 'ASCII LF 5 lines 34 B'`,
+    ),
     await fileStatus("b"),
   );
-  await sleep(800); // let the re-diff settle so the merge arrows are live
+  await waitFor(`!!document.querySelector('[aria-label="Copy to right"]')`); // the re-diff makes the merge arrows live
   await clickEl('[aria-label="Copy to right"]');
   check(
     "a merge arrow copies the change across",
@@ -392,16 +426,18 @@ async function run() {
   );
   await clickText(".menubar-title", "File");
   await clickText(".menubar-panel [role=menuitem]", "Save Right");
-  await sleep(500);
   check(
     "File > Save Right writes it",
-    readFileSync(join(F, "right.txt"), "utf8").startsWith("alpha\nbravo\n"),
+    await waitForFile(join(F, "right.txt"), (c) => c.startsWith("alpha\nbravo\n")),
+    JSON.stringify(readFileSync(join(F, "right.txt"), "utf8")),
   );
   const undoAt = Date.now();
   await menu("Edit", "Undo");
   check(
     "undo brings the change back",
-    (await paneLines("b"))[1] === "BRAVO!",
+    await waitFor(
+      `[...document.querySelectorAll('.pane-b .row')].map((r) => r.querySelector('.txt')?.innerText ?? '')[1] === 'BRAVO!'`,
+    ),
     JSON.stringify(await paneLines("b")),
   );
   // It compares again at once (no waiting for a typing pause), so the view is whole straight away.
@@ -564,7 +600,7 @@ async function run() {
     (await js(`document.querySelector('[aria-label="Copy to right"]')?.title`)) ===
       "Copy left line 4 to the right",
   );
-  await sleep(800);
+  await waitFor(`!!document.querySelector('[aria-label="Copy to right"]')`);
   await clickEl('[aria-label="Copy to right"]');
   check(
     "copying it across makes them identical",
@@ -573,10 +609,9 @@ async function run() {
   );
   await clickText(".menubar-title", "File");
   await clickText(".menubar-panel [role=menuitem]", "Save Right");
-  await sleep(500);
   check(
     "and saving writes the newline",
-    readFileSync(join(F, "nl-b.yml"), "utf8") === 'version: 2\nupdates:\n  - "x"\n',
+    await waitForFile(join(F, "nl-b.yml"), (c) => c === 'version: 2\nupdates:\n  - "x"\n'),
     JSON.stringify(readFileSync(join(F, "nl-b.yml"), "utf8")),
   );
   await menu("Edit", "Undo");
@@ -588,10 +623,9 @@ async function run() {
   );
   await clickText(".menubar-title", "File");
   await clickText(".menubar-panel [role=menuitem]", "Save Right"); // leave nothing unsaved
-  await sleep(500);
   check(
     "saving that removes it from the file again",
-    readFileSync(join(F, "nl-b.yml"), "utf8") === 'version: 2\nupdates:\n  - "x"',
+    await waitForFile(join(F, "nl-b.yml"), (c) => c === 'version: 2\nupdates:\n  - "x"'),
     JSON.stringify(readFileSync(join(F, "nl-b.yml"), "utf8")),
   );
   await clickEl(".pane-a .row", { dx: 120, index: 3 }); // the empty line 4
@@ -1154,10 +1188,11 @@ async function run() {
       show: false,
       webPreferences: { backgroundThrottling: false },
     });
-    win.webContents.on(
-      "console-message",
-      (e) => e.level === "error" && errors.push(e.message.slice(0, 200)),
-    );
+    win.webContents.on("console-message", (e) => {
+      if (e.level === "error") errors.push(e.message.slice(0, 200));
+      consoleLines.push(`[${e.level}] ${e.message.slice(0, 200)}`);
+      if (consoleLines.length > 200) consoleLines.shift();
+    });
     console.log(`Delta browser version: end-to-end checks (port ${PORT})`);
     await run();
     console.log(`\n${passes} passed, ${failures} failed`);
