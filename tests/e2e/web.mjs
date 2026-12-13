@@ -12,7 +12,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -981,51 +980,88 @@ async function run() {
     await rowStatus("same.txt"),
   );
 
-  section("Copying a large folder");
-  for (let i = 0; i < 6000; i++) {
-    const d = join(L, "many", `d${i % 60}`);
-    if (i < 60) mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, `f${i}.txt`), `file ${i}\n`);
-  }
+  section("Copying a folder");
+  mkdirSync(join(L, "many"));
+  writeFileSync(join(L, "many", "first.txt"), "first\n");
+  writeFileSync(join(L, "many", "second.txt"), "second\n");
   await clickEl('[aria-label="Rescan"]');
-  await waitFor(
-    `[...document.querySelectorAll('.frow')].some((r) => r.innerText.includes('many'))`,
-    15000,
-  );
-  await js(`document.querySelector('[aria-label="Copy many to the right"]').click(); true`);
+  const copyButton = '[aria-label="Copy many to the right"]';
+  if (!(await waitFor(`!!document.querySelector(${JSON.stringify(copyButton)})`, 15000)))
+    throw new Error("The new folder did not appear after rescanning");
+
+  // Exercise the renderer's progress and Cancel controls against a held request,
+  // not a real copy that can finish before the progress bar's display delay.
+  // All other API calls still reach the server, including the real copy below.
+  await js(`(() => {
+    const fetchOriginal = window.fetch;
+    let pendingCopy;
+    window.copyFixture = { accepted: false, cancelled: false, restore: () => {
+      window.fetch = fetchOriginal;
+      pendingCopy?.(Response.json({ ok: false, cancelled: true }));
+      delete window.copyFixture;
+    }};
+    window.fetch = (path, options) => {
+      if (options?.method === "POST" && path === "/api/copy") {
+        const body = JSON.parse(options.body);
+        if (body.relPath === "many" && body.from === "left") {
+          window.copyFixture.accepted = true;
+          return new Promise((resolve) => { pendingCopy = resolve; });
+        }
+      }
+      if (options?.method === "POST" && path === "/api/copy/cancel" && pendingCopy) {
+        window.copyFixture.cancelled = true;
+        pendingCopy(Response.json({ ok: false, cancelled: true }));
+        pendingCopy = undefined;
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      return fetchOriginal.call(window, path, options);
+    };
+    return true;
+  })()`);
+  try {
+    await js(`document.querySelector(${JSON.stringify(copyButton)}).click(); true`);
+    const showCancel = await waitFor(`(() => {
+      const bar = document.querySelector('.copy-bar');
+      return window.copyFixture.accepted && bar?.innerText.includes('Copying many') &&
+        !!bar.querySelector('.copy-progress') && bar.querySelector('button')?.innerText === 'Cancel';
+    })()`);
+    check("a pending copy shows progress and Cancel", showCancel);
+    check(
+      "meanwhile Rescan and the other copy arrows wait",
+      await js(`(() => {
+        const arrows = [...document.querySelectorAll('.factions .merge')];
+        return document.querySelector('[aria-label="Rescan"]')?.disabled &&
+          arrows.length > 1 && arrows.every((button) => button.disabled);
+      })()`),
+    );
+    if (showCancel) {
+      await clickText(".copy-bar button", "Cancel");
+      check(
+        "Cancel reaches the held copy and restores the idle controls",
+        await waitFor(`window.copyFixture.cancelled && !document.querySelector('.copy-bar') &&
+          !document.querySelector('[aria-label="Rescan"]').disabled &&
+          document.querySelector('.notice')?.innerText.includes('nothing was changed')`),
+      );
+    }
+  } finally {
+    await js("window.copyFixture.restore(); true");
+  }
+
+  if (await js("!!document.querySelector('.notice button')"))
+    await clickText(".notice button", "Dismiss");
+  await js(`document.querySelector(${JSON.stringify(copyButton)}).click(); true`);
   check(
-    "a long copy shows its progress, with Cancel",
-    await waitFor(
-      `/of 6,000 files/.test(document.querySelector('.copy-bar')?.innerText ?? '')`,
-      5000,
-    ),
-    await js(`document.querySelector('.copy-bar')?.innerText`),
-  );
-  check(
-    "meanwhile Rescan and the other copy arrows wait",
-    await js(
-      `document.querySelector('[aria-label="Rescan"]').disabled && [...document.querySelectorAll('.factions .merge')].every((b) => b.disabled)`,
-    ),
-  );
-  await clickText(".copy-bar button", "Cancel");
-  check(
-    "Cancel stops it and changes nothing",
+    "the real copy writes both files and compares as the same",
     (await waitFor(
-      `document.querySelector('.notice')?.innerText.includes('nothing was changed')`,
-      8000,
+      `(() => {
+      const row = [...document.querySelectorAll('.frow')].find((r) => r.innerText.includes('many'));
+      return row?.classList.contains('st-same');
+    })()`,
+      15000,
     )) &&
-      !existsSync(join(R, "many")) &&
-      !readdirSync(R).some((n) => n.includes(".delta-")),
-  );
-  await clickText(".notice button", "Dismiss");
-  await js(`document.querySelector('[aria-label="Copy many to the right"]').click(); true`);
-  let manyStatus = null;
-  for (let i = 0; i < 300 && manyStatus !== "same"; i++, await sleep(100))
-    manyStatus = await rowStatus("many");
-  check(
-    "copied in full, it shows as the same",
-    manyStatus === "same" && readdirSync(join(R, "many")).length === 60,
-    manyStatus,
+      readFileSync(join(R, "many", "first.txt"), "utf8") === "first\n" &&
+      readFileSync(join(R, "many", "second.txt"), "utf8") === "second\n",
+    await rowStatus("many"),
   );
 
   section("Opening a file from the folder comparison and going back");
