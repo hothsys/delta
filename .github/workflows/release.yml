@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    uses: hothsys/.github/.github/workflows/reusable-release.yml@v2
+    with:
+      tag: ${{ github.ref_name }}
+      artifact-name: delta-macos-latest
+      # The artifact strips the common dist/installers directory. Stage the
+      # same layout on a rebuild so the reusable can use the same patterns.
+      artifact-path: |
+        *.dmg
+        *.zip
+      app-kind: electron
+      runs-on: macos-latest
+      build-command: >-
+        npm ci && npm run dist -- --publish never &&
+        mkdir -p release-asset &&
+        cp dist/installers/*.dmg dist/installers/*.zip release-asset/
