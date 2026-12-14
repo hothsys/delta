@@ -173,7 +173,7 @@ if (
   // so skip downloading it: a faster first start, and one that works behind proxies the
   // download doesn't support. The desktop app fetches it on first run (npm start's prestart).
   await timed("Installing dependencies", () =>
-    npm(["install", "--no-audit", "--no-fund"], {
+    npm(["ci", "--no-audit", "--no-fund"], {
       show: true,
       env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: "1" },
     }),
