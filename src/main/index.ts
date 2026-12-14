@@ -28,6 +28,7 @@ import type {
   SaveRequest,
 } from "../shared/api";
 import { installMenu } from "./menu";
+import { rendererUrlOverride } from "./rendererTarget";
 
 // In development Electron is started as `electron <app dir> …args`, so skip one more.
 const args = takeLogLevel(process.argv.slice(app.isPackaged ? 1 : 2));
@@ -106,8 +107,9 @@ function createWindow(): void {
     log.info("app", "Window closed", { id });
   });
 
-  // electron-vite sets this while running `npm run dev` so the renderer is served with hot reload.
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  // electron-vite sets the override while running `npm run dev` so the renderer is served with hot
+  // reload; a packaged app ignores it and loads its bundled renderer.
+  const devUrl = rendererUrlOverride(process.env, app.isPackaged);
   if (devUrl) void win.loadURL(devUrl);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
 }
