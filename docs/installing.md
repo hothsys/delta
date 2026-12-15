@@ -5,17 +5,27 @@ Delta comes in two forms built from the same code. Pick whichever suits you; the
 | | Desktop app | Browser version |
 |---|---|---|
 | What it is | A regular app with its own window | A small local server, used in your web browser |
-| Install | Build an installer once (`.dmg`) | Nothing to install beyond Node.js |
+| Install | Download the installer from the latest release | Nothing to install beyond Node.js |
 | Start it | From your Applications folder | `start.command` |
 | Best for | Everyday use | Trying Delta, or machines where you'd rather not install apps |
 
-## 1. Prerequisites
+## 1. The Mac installer (Apple silicon)
+
+1. Open the [latest release](https://github.com/hothsys/delta/releases/latest) and download `Delta-<version>-arm64.dmg` (a `.zip` of the same build is also there).
+2. Open the `.dmg` and drag Delta to Applications.
+3. The installer isn't code-signed, so the first launch needs one extra step: right-click Delta in Applications, choose **Open**, then **Open** again. After that it opens normally.
+
+The published installer is Apple silicon (arm64) only. On any other Mac, use the browser version or build from source below; no other installers are published.
+
+**To update:** download the newer `.dmg` from the latest release and drag Delta to Applications, choosing **Replace**. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app. The first launch of the new build may need right-click > Open again, because each build is a new (unsigned) app.
+
+## 2. Get the tools and the code
+
+Only needed for the browser version or a source build; the installer above needs neither.
 
 - **[Node.js](https://nodejs.org/) 22.12 or newer.** Check with `node --version`. The LTS installer from nodejs.org is fine; Homebrew, nvm and Volta installs work too.
 - **Git**, to clone the repository (or download it as a ZIP from GitHub and unzip it).
 - macOS.
-
-## 2. Get the code
 
 ```sh
 git clone <this repository's URL> delta
@@ -56,7 +66,7 @@ One thing differs from the desktop app: Cmd/Ctrl+W, T and N stay with the browse
 
 ![The browser version, with its menu bar](images/browser.png)
 
-## 3b. The desktop app
+## 3b. The desktop app from source
 
 First install the build tools (including Electron) into `node_modules/`; this takes a minute or two:
 
@@ -74,7 +84,7 @@ npm start        # build into dist/app/ and open Delta
 
 (`npm run dev` also opens the desktop app, but it's for working on Delta's code: a development build that reloads as you edit. See [Development](development.md).)
 
-**Or build an installer and install Delta like any other app:**
+**Or build an installer yourself:**
 
 ```sh
 npm run dist     # creates installers for your platform in dist/installers/
@@ -84,10 +94,7 @@ npm run dist     # creates installers for your platform in dist/installers/
 |---|---|---|
 | macOS | `Delta-<version>-<arch>.dmg` and `.zip` | Open the `.dmg` and drag Delta to Applications |
 
-The installers aren't code-signed, so the first launch needs one extra step:
-- **macOS:** right-click Delta in Applications, choose **Open**, then **Open** again. After that it opens normally.
-
-To build the macOS installer explicitly, use `npm run dist:mac`.
+The first launch needs the same right-click > Open step as the published installer. To build the macOS installer explicitly, use `npm run dist:mac`.
 
 **Opening a comparison from a terminal:** pass two files or two folders.
 
@@ -97,6 +104,10 @@ open -a Delta --args left.txt right.txt                 # macOS
 
 ## Updating
 
+**Installed from the published DMG:** see the update line in section 1.
+
+**Browser version or a source checkout:**
+
 ```sh
 git pull
 ```
@@ -105,11 +116,4 @@ git pull
 
 **Desktop app run from the project:** `npm install`, then `npm start` (which rebuilds as it opens).
 
-**Installed desktop app:** there's no automatic update; build a new installer and install it over the old one. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app.
-
-```sh
-npm install      # picks up any changed dependencies
-npm run dist     # new installer in dist/installers/
-```
-
-- **macOS:** quit Delta, open the new `.dmg` and drag Delta to Applications, choosing **Replace**. The first launch may need right-click > Open again, because each build is a new (unsigned) app.
+**Self-built installer:** `npm install`, then `npm run dist`, and install the new build over the old one, as in section 3b.
