@@ -253,102 +253,160 @@ export function App() {
     await showFiles(fromFile(left), fromFile(right));
   };
 
-  /** Saves one side to its file (creating it for a side that was missing), or asks where with `as`. */
-  const save = async (side: Side, as = false) => {
-    if (mode !== "files" || prettyOn) return;
-    const source = sources[side];
-    const doc = cmp.docs[side];
-    let path = source.file?.path ?? source.missingPath;
-    if (as || !path) {
-      path = (await api.saveFileDialog(path ?? source.label)) ?? undefined;
-      if (!path) return log.debug("files", "Save cancelled", { side: sideName(side) });
-    }
-    // A file being created (missing from one folder) follows its counterpart's conventions.
-    const other = side === "a" ? "b" : "a";
-    const model = source.file ?? sources[other].file;
-    const eol = model?.eol ?? "\n";
-    const encoding = model?.encoding ?? "utf8";
-    // The document holds a final line break as an empty last line, so joining its lines gives the text exactly.
-    const trailingNewline = endsWithNewline(doc.lines);
-    const version = doc.version;
-    const text = joinLines(doc.lines, eol, false);
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional - matches characters outside the Latin-1 range to gate the save-as-UTF-8 prompt
-    if (encoding === "latin1" && /[^\u0000-\u00ff]/.test(text)) {
-      const ok = await api.confirm({
-        message: `Save ${source.label} as UTF-8?`,
-        detail:
-          "It was read as Latin-1, which can't store some of the characters it now contains. Saving converts the whole file to UTF-8.",
-        confirmLabel: "Save as UTF-8",
-      });
-      log.info("files", ok ? "Saving as UTF-8 (was Latin-1)" : "Save cancelled: kept Latin-1", {
-        side: sideName(side),
-      });
-      if (!ok) return;
-    }
-    const result = await api.saveFile({ path, text, encoding });
-    log.info(
-      "files",
-      result.ok ? `Saved the ${sideName(side)} side` : `Could not save the ${sideName(side)} side`,
-      {
-        path,
-        as: as || undefined,
-        lines: doc.lines.length,
-        error: result.ok ? undefined : result.message,
-      },
-    );
-    if (!result.ok) {
-      setNotice({ kind: "error", text: `Could not save ${source.label}: ${result.message}` });
-      return;
-    }
-    // Only mark clean if nothing was typed while the write was in flight.
-    if (doc.version === version) cmp.markSaved(side);
-    if (folders.roots) folders.markStale();
-    setSources((s) => ({
-      ...s,
-      [side]: {
-        ...s[side],
-        label: result.name,
-        // What's on disk now: turning Prettify on (or off) builds from this.
-        text,
-        saved: (s[side].saved ?? 0) + 1,
-        missingPath: undefined,
-        file: {
-          path: result.path,
-          encoding: result.encoding,
-          eol,
-          mtimeMs: result.mtimeMs,
-          size: result.size,
-          // Saving writes every line with one ending, which settles mixed endings.
-          eolCounts: savedEolCounts(fileLineCount(doc.lines), eol, trailingNewline),
-          asciiOnly: result.encoding === "utf8" && isAsciiText(text),
-        },
-      },
-    }));
-  };
+  /** Scroll offset to restore once the reloaded comparison is on screen. */
+  const restoreScroll = useRef<number | null>(null);
 
-  /** Re-reads file-backed sides from disk, asking first about any with unsaved edits. */
-  const reload = async (sides: Side[] = ["a", "b"]) => {
-    const targets = sides.filter((s) => sources[s].file);
-    if (targets.length === 0 || !(await confirmDiscard(targets))) return;
-    const results = await Promise.all(targets.map((s) => api.readFile(sources[s].file!.path)));
+  /**
+   * Re-reads sides from disk, asking first about any with unsaved edits. `ask: false` is for
+   * a Reload the user just chose, and `includeMissing` lets a side that was missing pick up
+   * a file that has appeared where it would have been created. Either way the side is rebuilt
+   * from the file, so its saved version is refreshed and the next save does not prompt again.
+   */
+  const reload = async (
+    sides: Side[] = ["a", "b"],
+    opts: { ask?: boolean; includeMissing?: boolean } = {},
+  ) => {
+    const targets = sides.flatMap((side) => {
+      const path =
+        sources[side].file?.path ?? (opts.includeMissing ? sources[side].missingPath : undefined);
+      return path ? [{ side, path }] : [];
+    });
+    if (
+      targets.length === 0 ||
+      (opts.ask !== false && !(await confirmDiscard(targets.map((t) => t.side))))
+    )
+      return;
+    const results = await Promise.all(targets.map((t) => api.readFile(t.path)));
     const errors = results.flatMap((r) => (r.ok ? [] : [r.message]));
     log.info("files", "Reloaded from disk", {
-      sides: targets.map(sideName).join(","),
+      sides: targets.map((t) => sideName(t.side)).join(","),
       failed: errors.length || undefined,
     });
     setNotice(errors.length ? { kind: "error", text: errors.join(" ") } : null);
     restoreScroll.current = view.current?.scrollTop() ?? 0;
     setSources((s) => {
       const next = { ...s };
-      targets.forEach((side, i) => {
+      targets.forEach(({ side }, i) => {
         const r = results[i];
         if (r.ok) next[side] = fromFile(r.file);
       });
       return next;
     });
   };
-  /** Scroll offset to restore once the reloaded comparison is on screen. */
-  const restoreScroll = useRef<number | null>(null);
+
+  /** Saves one side to its file (creating it for a side that was missing), or asks where with `as`. */
+  const save = async (side: Side, as = false) => {
+    if (mode !== "files" || prettyOn) return;
+    const source = sources[side];
+    const doc = cmp.docs[side];
+    let path = source.file?.path ?? source.missingPath;
+    const chosen = as || !path;
+    if (chosen) {
+      path = (await api.saveFileDialog(path ?? source.label)) ?? undefined;
+      if (!path) return log.debug("files", "Save cancelled", { side: sideName(side) });
+    }
+    if (!path) return;
+    const targetPath = path;
+    // A normal save carries the version the side was opened or last saved at (null for a
+    // missing side), checked where the file is written. Save As writes to a chosen path
+    // and sends no version, so it is unaffected.
+    const expected = chosen
+      ? undefined
+      : source.file
+        ? { mtimeMs: source.file.mtimeMs, size: source.file.size }
+        : null;
+    // A file being created (missing from one folder) follows its counterpart's conventions.
+    const other = side === "a" ? "b" : "a";
+    const model = source.file ?? sources[other].file;
+    const eol = model?.eol ?? "\n";
+    const encoding = model?.encoding ?? "utf8";
+    const attempt = async (overwriteConfirmed = false) => {
+      // The document holds a final line break as an empty last line, so joining its lines gives the text exactly.
+      const trailingNewline = endsWithNewline(doc.lines);
+      const version = doc.version;
+      const text = joinLines(doc.lines, eol, false);
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional - matches characters outside the Latin-1 range to gate the save-as-UTF-8 prompt
+      if (encoding === "latin1" && /[^\u0000-\u00ff]/.test(text)) {
+        const ok = await api.confirm({
+          message: `Save ${source.label} as UTF-8?`,
+          detail:
+            "It was read as Latin-1, which can't store some of the characters it now contains. Saving converts the whole file to UTF-8.",
+          confirmLabel: "Save as UTF-8",
+        });
+        log.info("files", ok ? "Saving as UTF-8 (was Latin-1)" : "Save cancelled: kept Latin-1", {
+          side: sideName(side),
+        });
+        if (!ok) return;
+      }
+      const result = await api.saveFile({
+        path: targetPath,
+        text,
+        encoding,
+        expected,
+        // Overwrite is a separate request, sent only after the user chooses it below.
+        ...(overwriteConfirmed ? { overwriteConfirmed: true as const } : {}),
+      });
+      log.info(
+        "files",
+        result.ok
+          ? `Saved the ${sideName(side)} side`
+          : result.conflict
+            ? `Save conflict on the ${sideName(side)} side`
+            : `Could not save the ${sideName(side)} side`,
+        {
+          path: targetPath,
+          as: as || undefined,
+          lines: doc.lines.length,
+          error: result.ok ? undefined : result.message,
+        },
+      );
+      if (!result.ok) {
+        if (result.conflict) {
+          setNotice({
+            kind: "error",
+            saveConflictPath: result.path,
+            text: `${result.name} changed on disk since it was opened or last saved. Overwrite it with your edits, or reload it and discard them?`,
+            actions: [
+              { label: "Overwrite", run: () => void attempt(true) },
+              {
+                label: "Reload",
+                run: () => void reload([side], { ask: false, includeMissing: true }),
+              },
+            ],
+          });
+        } else {
+          setNotice({ kind: "error", text: `Could not save ${source.label}: ${result.message}` });
+        }
+        return;
+      }
+      if (overwriteConfirmed) setNotice(null);
+      // Only mark clean if nothing was typed while the write was in flight.
+      if (doc.version === version) cmp.markSaved(side);
+      if (folders.roots) folders.markStale();
+      setSources((s) => ({
+        ...s,
+        [side]: {
+          ...s[side],
+          label: result.name,
+          // What's on disk now: turning Prettify on (or off) builds from this.
+          text,
+          saved: (s[side].saved ?? 0) + 1,
+          missingPath: undefined,
+          file: {
+            path: result.path,
+            encoding: result.encoding,
+            eol,
+            mtimeMs: result.mtimeMs,
+            size: result.size,
+            // Saving writes every line with one ending, which settles mixed endings.
+            eolCounts: savedEolCounts(fileLineCount(doc.lines), eol, trailingNewline),
+            asciiOnly: result.encoding === "utf8" && isAsciiText(text),
+          },
+        },
+      }));
+    };
+    await attempt();
+  };
 
   // Tell the main process which files to watch, and offer a reload when one changes elsewhere.
   // Memoized so the watch effect below only re-runs when the watched set changes.
@@ -364,6 +422,8 @@ export function App() {
   onFileChanged.current = (path: string) => {
     const sides = (["a", "b"] as const).filter((s) => sources[s].file?.path === path);
     if (sides.length === 0) return;
+    // The save-conflict prompt already offers Overwrite and Reload for this change.
+    if (notice?.saveConflictPath === path) return;
     const names = sides.map((s) => sources[s].label).join(" and ");
     const unsavedNote = sides.some(edited) ? " Reloading will discard your unsaved edits." : "";
     log.info("files", "Changed on disk; offered to reload", {

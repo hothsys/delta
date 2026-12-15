@@ -36,15 +36,33 @@ export type ReadResult =
   | { ok: true; file: LoadedFile }
   | { ok: false; path: string; reason: "binary" | "error"; message: string };
 
+/** A file version as last read or saved: what a normal save expects to still find on disk. */
+export interface FileVersion {
+  mtimeMs: number;
+  size: number;
+}
+
 export interface SaveRequest {
   path: string;
   text: string;
   encoding: TextEncoding;
+  /**
+   * The version the side was opened or last saved at, checked where the file is written.
+   * `null` means the side was missing, so the save creates the file and a file that has
+   * appeared since is a conflict. Absent on Save As, which writes to a chosen path.
+   */
+  expected?: FileVersion | null;
+  /**
+   * Set only on the separate request sent after the user confirms overwriting a file that
+   * changed on disk; never on a normal save. Skips the `expected` check.
+   */
+  overwriteConfirmed?: true;
 }
 
 export type SaveResult =
   | { ok: true; path: string; name: string; mtimeMs: number; size: number; encoding: TextEncoding }
-  | { ok: false; message: string };
+  | { ok: false; conflict: true; path: string; name: string; message: string }
+  | { ok: false; conflict?: false; message: string };
 
 export interface ConfirmOptions {
   message: string;

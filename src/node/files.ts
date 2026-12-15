@@ -52,6 +52,15 @@ export async function readTextFile(path: string): Promise<ReadResult> {
 export async function writeTextFile(req: SaveRequest): Promise<SaveResult> {
   const t0 = performance.now();
   try {
+    // Checked here, at the point of writing, so a change the watch poll has not noticed
+    // yet is still caught. A conflict leaves the file on disk untouched.
+    if (!req.overwriteConfirmed && req.expected !== undefined) {
+      const conflict = await saveConflict(req);
+      if (conflict) {
+        log.info("files", "Save conflict: file changed on disk", { path: req.path });
+        return conflict;
+      }
+    }
     // Latin-1 cannot represent characters typed beyond U+00FF; fall back to UTF-8 rather than lose them.
     const encoding: TextEncoding =
       req.encoding === "latin1" && /[\u0100-\uffff]/.test(req.text) ? "utf8" : req.encoding;
@@ -76,6 +85,28 @@ export async function writeTextFile(req: SaveRequest): Promise<SaveResult> {
     log.error("files", "Could not save", { path: req.path, error: errorMessage(err) });
     return { ok: false, message: errorMessage(err) };
   }
+}
+
+/** The conflict result when the file on disk is not the version the save expected, else null. */
+async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
+  const info = await stat(req.path).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  const expected = req.expected;
+  const matches =
+    expected === null
+      ? info === null
+      : info !== null && info.mtimeMs === expected?.mtimeMs && info.size === expected?.size;
+  if (matches) return null;
+  const name = basename(req.path);
+  return {
+    ok: false,
+    conflict: true,
+    path: req.path,
+    name,
+    message: `${name} changed on disk since it was opened or last saved.`,
+  };
 }
 
 /**

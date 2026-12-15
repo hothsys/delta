@@ -180,6 +180,26 @@ describe("security", () => {
     expect(
       (await api("/api/save", { path: join(base, "x.txt"), text: "x", encoding: "ebcdic" })).status,
     ).toBe(400);
+    expect(
+      (
+        await api("/api/save", {
+          path: join(base, "x.txt"),
+          text: "x",
+          encoding: "utf8",
+          expected: { mtimeMs: "soon", size: 1 },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await api("/api/save", {
+          path: join(base, "x.txt"),
+          text: "x",
+          encoding: "utf8",
+          overwriteConfirmed: "yes",
+        })
+      ).status,
+    ).toBe(400);
     expect((await api("/api/nope")).status).toBe(404);
   });
 });
@@ -197,6 +217,26 @@ describe("API routes", () => {
     ).json();
     expect(saved).toMatchObject({ ok: true, encoding: "latin1" });
     expect(readFileSync(target)).toEqual(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    // A stale version token is a conflict over HTTP too, and leaves the file untouched;
+    // the separate confirmed-overwrite request then writes.
+    const expected = { mtimeMs: saved.mtimeMs, size: saved.size };
+    writeFileSync(target, "changed elsewhere, longer\n");
+    const conflict = (
+      await api("/api/save", { path: target, text: "mine\n", encoding: "utf8", expected })
+    ).json();
+    expect(conflict).toMatchObject({ ok: false, conflict: true, name: "saved.txt" });
+    expect(readFileSync(target, "utf8")).toBe("changed elsewhere, longer\n");
+    const overwritten = (
+      await api("/api/save", {
+        path: target,
+        text: "mine\n",
+        encoding: "utf8",
+        expected,
+        overwriteConfirmed: true,
+      })
+    ).json();
+    expect(overwritten).toMatchObject({ ok: true });
+    expect(readFileSync(target, "utf8")).toBe("mine\n");
   });
 
   it("reports path kinds", async () => {

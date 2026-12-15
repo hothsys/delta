@@ -521,6 +521,68 @@ async function run() {
     ),
   );
 
+  // Saving over an outside change asks first, naming the file, and leaves it untouched.
+  await clickEl(".pane-b .row", { dx: 120 });
+  await key("End");
+  await type("!");
+  writeFileSync(join(F, "other.txt"), "cafe\r\nnaive\r\nexternal, longer\r\n");
+  await menu("File", "Save");
+  check(
+    "saving over an outside change prompts with Overwrite and Reload",
+    await waitFor(
+      `document.querySelector('.notice')?.innerText.includes('other.txt changed on disk') && [...document.querySelectorAll('.notice button')].some((b) => b.innerText === 'Overwrite') && [...document.querySelectorAll('.notice button')].some((b) => b.innerText === 'Reload')`,
+    ),
+    await js(`document.querySelector('.notice')?.innerText`),
+  );
+  check(
+    "and the outside change is left untouched until then",
+    readFileSync(join(F, "other.txt"), "utf8") === "cafe\r\nnaive\r\nexternal, longer\r\n",
+    JSON.stringify(readFileSync(join(F, "other.txt"), "utf8")),
+  );
+  await clickText(".notice button", "Overwrite");
+  check(
+    "Overwrite writes the edits",
+    await waitForFile(join(F, "other.txt"), (c) => c === "cafe!\r\nnaive\r\nmore\r\n"),
+    JSON.stringify(readFileSync(join(F, "other.txt"), "utf8")),
+  );
+  // The same prompt's Reload discards the edits, shows the outside change, and refreshes
+  // the version, so the next save goes through with no prompt.
+  await clickEl(".pane-b .row", { dx: 120 });
+  await key("End");
+  await type("?");
+  writeFileSync(join(F, "other.txt"), "cafe\r\nnaive\r\nreloaded externally\r\n");
+  await menu("File", "Save");
+  check(
+    "a second outside change prompts again",
+    await waitFor(
+      `[...document.querySelectorAll('.notice button')].some((b) => b.innerText === 'Overwrite')`,
+    ),
+    await js(`document.querySelector('.notice')?.innerText`),
+  );
+  await clickText(".notice button", "Reload");
+  check(
+    "Reload shows the outside change and discards the edits",
+    await waitFor(
+      `[...document.querySelectorAll('.pane-b .txt')].some((t) => t.innerText === 'reloaded externally') && ![...document.querySelectorAll('.pane-b .txt')].some((t) => t.innerText.includes('?'))`,
+    ),
+    JSON.stringify(await paneLines("b")),
+  );
+  await clickEl(".pane-b .row", { dx: 120 });
+  await key("End");
+  await type("!");
+  await menu("File", "Save");
+  check(
+    "saving after Reload needs no prompt",
+    (await waitForFile(
+      join(F, "other.txt"),
+      (c) => c === "cafe!\r\nnaive\r\nreloaded externally\r\n",
+    )) &&
+      !(await js(
+        `[...document.querySelectorAll('.notice button')].some((b) => b.innerText === 'Overwrite')`,
+      )),
+    JSON.stringify(readFileSync(join(F, "other.txt"), "utf8")),
+  );
+
   section("The line details strip after a jump");
   writeFileSync(join(F, "det-a.txt"), "one\ntwo\nthree\nfour\n");
   writeFileSync(join(F, "det-b.txt"), "one\nTWO\nthree\nadded on the right\nfour\n");

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -119,5 +119,90 @@ describe("reading and writing files", () => {
       encoding: "utf8",
     });
     expect(readFileSync(p, "utf8")).toBe("café ✓");
+  });
+  it("saves an unchanged file with its version token, and the next save with the new one", async () => {
+    const p = join(dir, "unchanged.txt");
+    writeFileSync(p, "one\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    const saved = await writeTextFile({
+      path: p,
+      text: "two\n",
+      encoding: "utf8",
+      expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+    });
+    expect(saved).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("two\n");
+    if (!saved.ok) throw new Error("save failed");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "three\n",
+        encoding: "utf8",
+        expected: { mtimeMs: saved.mtimeMs, size: saved.size },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("three\n");
+  });
+
+  it("refuses to overwrite a file changed on disk, leaving it untouched, until confirmed", async () => {
+    const p = join(dir, "changed.txt");
+    writeFileSync(p, "opened\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    const expected = { mtimeMs: read.file.mtimeMs, size: read.file.size };
+    writeFileSync(p, "changed elsewhere, longer\n");
+    expect(
+      await writeTextFile({ path: p, text: "mine\n", encoding: "utf8", expected }),
+    ).toMatchObject({ ok: false, conflict: true, name: "changed.txt" });
+    expect(readFileSync(p, "utf8")).toBe("changed elsewhere, longer\n");
+    // Overwrite is a separate confirmed request carrying the same expected version.
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected,
+        overwriteConfirmed: true,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine\n");
+  });
+
+  it("creates a missing side, conflicts if a file appeared there, and ignores no-token saves", async () => {
+    const created = join(dir, "created.txt");
+    expect(
+      await writeTextFile({ path: created, text: "new\n", encoding: "utf8", expected: null }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(created, "utf8")).toBe("new\n");
+
+    const appeared = join(dir, "appeared.txt");
+    writeFileSync(appeared, "appeared elsewhere\n");
+    expect(
+      await writeTextFile({ path: appeared, text: "mine\n", encoding: "utf8", expected: null }),
+    ).toMatchObject({ ok: false, conflict: true, name: "appeared.txt" });
+    expect(readFileSync(appeared, "utf8")).toBe("appeared elsewhere\n");
+
+    // Save As sends no token, so writing to a chosen existing path is unaffected.
+    expect(
+      await writeTextFile({ path: appeared, text: "chosen\n", encoding: "utf8" }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(appeared, "utf8")).toBe("chosen\n");
+  });
+
+  it("conflicts when the file was deleted since it was opened", async () => {
+    const p = join(dir, "deleted.txt");
+    writeFileSync(p, "here\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    rmSync(p);
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "deleted.txt" });
   });
 });
