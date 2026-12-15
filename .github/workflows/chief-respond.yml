@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   respond:
-    uses: hothsys/.github/.github/workflows/reusable-chief-respond.yml@07c50a9032e74a83a1ddeb79ac92b5c5506dc0fe
+    uses: hothsys/.github/.github/workflows/reusable-chief-respond.yml@e20a84c2152ae0622debbf47792acc5a65d8bd21
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
       CHIEF_OPENROUTER_KEY: ${{ secrets.CHIEF_OPENROUTER_KEY }}
