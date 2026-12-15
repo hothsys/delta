@@ -13,11 +13,11 @@ Delta comes in two forms built from the same code. Pick whichever suits you; the
 
 1. Open the [releases page](https://github.com/hothsys/delta/releases) and download `Delta-<version>-arm64.dmg` from the newest entry (a `.zip` of the same build is also there). Builds marked pre-release are betas for testing.
 2. Open the `.dmg` and drag Delta to Applications.
-3. The build isn't signed with an Apple Developer ID, so macOS blocks the first launch. Open Delta once and click **Done** on the warning, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to Delta (the button is there for about an hour after the blocked attempt), enter your password, and confirm. After that it opens normally.
+3. The build isn't signed with an Apple Developer ID, so macOS blocks the first launch. The standard fix, in Terminal: `xattr -dr com.apple.quarantine /Applications/Delta.app` (that removes the "downloaded from the internet" flag Gatekeeper checks, and changes nothing else). Without Terminal: open Delta once, click **Done** on the warning, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to Delta (the button is there for about an hour after the blocked attempt), enter your password, and confirm. After either path, Delta opens normally.
 
 The published installer is Apple silicon (arm64) only. On any other Mac, use the browser version or build from source below; no other installers are published.
 
-**To update:** download the newer `.dmg` from the releases page and drag Delta to Applications, choosing **Replace**. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app. The first launch of the new build may need the Open Anyway step again, because each build is a new app.
+**To update:** download the newer `.dmg` from the releases page and drag Delta to Applications, choosing **Replace**. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app. The first launch of the new build may need the same first-launch step again, because each build is a new app.
 
 ## 2. Get the tools and the code
 
@@ -94,7 +94,7 @@ npm run dist     # creates installers for your platform in dist/installers/
 |---|---|---|
 | macOS | `Delta-<version>-<arch>.dmg` and `.zip` | Open the `.dmg` and drag Delta to Applications |
 
-The first launch needs the same Open Anyway step as the published installer. To build the macOS installer explicitly, use `npm run dist:mac`.
+The first launch needs the same first-launch step as the published installer. To build the macOS installer explicitly, use `npm run dist:mac`.
 
 **Opening a comparison from a terminal:** pass two files or two folders.
 
