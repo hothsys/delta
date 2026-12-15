@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest]
-    uses: hothsys/.github/.github/workflows/reusable-build-electron.yml@main
+    uses: hothsys/.github/.github/workflows/reusable-build-electron.yml@v3
     with:
       runs-on: ${{ matrix.os }}
       artifact-name: delta-${{ matrix.os }}
