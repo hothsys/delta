@@ -11,13 +11,13 @@ Delta comes in two forms built from the same code. Pick whichever suits you; the
 
 ## 1. The Mac installer (Apple silicon)
 
-1. Open the [latest release](https://github.com/hothsys/delta/releases/latest) and download `Delta-<version>-arm64.dmg` (a `.zip` of the same build is also there).
+1. Open the [releases page](https://github.com/hothsys/delta/releases) and download `Delta-<version>-arm64.dmg` from the newest entry (a `.zip` of the same build is also there). Builds marked pre-release are betas for testing.
 2. Open the `.dmg` and drag Delta to Applications.
 3. The installer isn't code-signed, so the first launch needs one extra step: right-click Delta in Applications, choose **Open**, then **Open** again. After that it opens normally.
 
 The published installer is Apple silicon (arm64) only. On any other Mac, use the browser version or build from source below; no other installers are published.
 
-**To update:** download the newer `.dmg` from the latest release and drag Delta to Applications, choosing **Replace**. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app. The first launch of the new build may need right-click > Open again, because each build is a new (unsigned) app.
+**To update:** download the newer `.dmg` from the releases page and drag Delta to Applications, choosing **Replace**. Your recent comparisons and settings are kept, since they live in your user settings folder, not in the app. The first launch of the new build may need right-click > Open again, because each build is a new (unsigned) app.
 
 ## 2. Get the tools and the code
 
