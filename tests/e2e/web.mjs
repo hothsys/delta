@@ -284,8 +284,18 @@ const rowStatus = (name) =>
 // ---- Scenarios ---------------------------------------------------------------------------
 
 async function run() {
+  const findKey = `[window, new KeyboardEvent('keydown', {
+    key: 'f', bubbles: true, cancelable: true,
+    metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform),
+  })]`;
   section("Start screen");
   await open(firstUrl);
+  check(
+    "Find falls through without a file comparison",
+    await js(
+      `(() => { const [target, event] = ${findKey}; return target.dispatchEvent(event); })()`,
+    ),
+  );
   check(
     "loads with the menu bar and both choices",
     await js(
@@ -653,6 +663,19 @@ async function run() {
     (await paneLines("a")).length === 1,
     JSON.stringify(await paneLines("a")),
   );
+  await clickEl(".find-input");
+  await type("fixture");
+  await clickEl(".pane-a .txt");
+  await key("f", [process.platform === "darwin" ? "meta" : "control"]);
+  check(
+    "Find focuses the toolbar and selects the existing query",
+    await js(`(() => {
+    const field = document.querySelector('.find-input');
+    return document.activeElement === field && field.value === 'fixture' &&
+      field.selectionStart === 0 && field.selectionEnd === field.value.length;
+  })()`),
+  );
+  await key("Backspace");
   await clickText(".notice button", "Prettify");
   check(
     "Prettify formats both sides",
@@ -682,6 +705,13 @@ async function run() {
     "the status line counts prettified lines",
     (await fileStatus("a"))?.includes("lines (prettified)"),
     await fileStatus("a"),
+  );
+  check(
+    "Find falls through when Prettify is on",
+    await js(`(() => {
+    const [target, event] = ${findKey};
+    return document.querySelector('.find-input').disabled && target.dispatchEvent(event);
+  })()`),
   );
   const rightBefore = readFileSync(join(F, "pretty.json"), "utf8");
   await clickEl(".pane-b .row", { dx: 120 });

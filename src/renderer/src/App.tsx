@@ -92,6 +92,7 @@ export function App() {
   const [diffPosition, setDiffPosition] = useState<{ index: number; total: number } | null>(null);
   /** The find query in the toolbar, and the match the caret is on ("2 of 5"). */
   const [findQuery, setFindQuery] = useState("");
+  const findInput = useRef<HTMLInputElement>(null);
   const [findPosition, setFindPosition] = useState<{ index: number; total: number } | null>(null);
 
   /**
@@ -506,6 +507,12 @@ export function App() {
         return view.current?.redo();
       case "select-all":
         return view.current?.selectAll();
+      case "find": {
+        if (document.querySelector(".modal-backdrop")) return;
+        findInput.current?.focus();
+        findInput.current?.select();
+        return;
+      }
       case "next-difference":
         return view.current?.goToDifference(1);
       case "previous-difference":
@@ -687,6 +694,8 @@ export function App() {
           : mode === "files" && !!(sources.a.file || sources.b.file);
       case "toggle-prettify":
         return mode === "files" && (availability.ok || prettyOn);
+      case "find":
+        return mode === "files" && !prettyOn && !!cmp.view;
       case "save":
       case "save-as":
       case "save-left":
@@ -720,6 +729,9 @@ export function App() {
         (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
         !target.classList.contains("input-proxy");
       if (inField && (command === "undo" || command === "redo" || command === "select-all")) return;
+      // Let the browser provide its own Find when Delta cannot handle the shortcut.
+      const modalOpen = !!document.querySelector(".modal-backdrop");
+      if (command === "find" && (modalOpen || !isCommandEnabled.current(command))) return;
       e.preventDefault();
       // A held key repeats; only editing and navigation should.
       if (
@@ -730,7 +742,7 @@ export function App() {
         command !== "previous-difference"
       )
         return;
-      if (document.querySelector(".modal-backdrop") || !isCommandEnabled.current(command)) return;
+      if (modalOpen || !isCommandEnabled.current(command)) return;
       onCommand.current(command);
     };
     window.addEventListener("keydown", onKey);
@@ -902,11 +914,12 @@ export function App() {
         onDifference={(direction) => view.current?.goToDifference(direction)}
         position={diffPosition}
         find={{
+          inputRef: findInput,
           query: findQuery,
           onQueryChange: setFindQuery,
           position: findPosition,
           onFind: (direction) => view.current?.goToFind(direction),
-          disabled: prettyOn || !cmp.view,
+          disabled: !commandEnabled("find"),
           disabledReason: prettyOn
             ? "Find is off while Prettify is on"
             : !cmp.view

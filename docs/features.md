@@ -6,6 +6,7 @@
 - A **line-details strip** at the bottom shows the current line pair in full, with visible whitespace (`·` spaces, `→` tabs, `¶` line ends), so long lines and spacing changes are easy to inspect.
 - A **centre gutter** links each change on the left to its counterpart on the right, and an **overview map** on the right shows every change in the file at a glance. Click it to jump.
 - **Whitespace and case options:** compare everything, or ignore leading/trailing whitespace, whitespace changes, all whitespace, or letter case.
+- **Find in the current diff:** Cmd+F (Ctrl+F off macOS) focuses the toolbar search field and selects any existing search. Enter advances to the next match and Shift+Enter goes back. Find is unavailable while Prettify is on.
 - **Manual alignment:** right-click a line on each side to force them onto the same row.
 - **Prettify** minified files: JSON, JavaScript, TypeScript, CSS, SCSS, Less, XML, SVG and HTML are reformatted one statement, rule or element per line on both sides, so a bundle that's one enormous line becomes a readable diff. It's a read-only view (turn it off to edit, merge or save), offered automatically when a file looks minified, and runs in the background with a Cancel button.
 - Handles large files smoothly (tested up to 75MB and a million lines, and minified files with half-million-character lines); diffing runs off the UI thread.

@@ -52,6 +52,7 @@ export const MENU: MenuSection[] = [
       { role: "copy" },
       { role: "paste" },
       { command: "select-all", label: "Select All", accelerator: "CmdOrCtrl+A" },
+      { command: "find", label: "Find in Diff", accelerator: "CmdOrCtrl+F" },
     ],
   },
   {

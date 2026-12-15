@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { KeyboardEvent, MouseEvent, Ref } from "react";
 import type { DiffStats, WhitespaceMode } from "../../../engine";
 import { CompareOptions } from "./CompareOptions";
 import { HomeButton } from "./HomeButton";
@@ -35,6 +35,7 @@ interface ToolbarProps {
   onHome: () => void;
   /** Find in the open diff: the field, the match count, and navigation. */
   find: {
+    inputRef: Ref<HTMLInputElement>;
     query: string;
     onQueryChange: (query: string) => void;
     /** The match the caret is on, as "2 of 5" (null when there is no match or no query). */
@@ -127,6 +128,7 @@ export function Toolbar(props: ToolbarProps) {
         <input
           type="text"
           className="find-input"
+          ref={props.find.inputRef}
           value={props.find.query}
           onChange={(e) => props.find.onQueryChange(e.target.value)}
           onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
