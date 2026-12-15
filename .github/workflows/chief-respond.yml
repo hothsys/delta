@@ -12,6 +12,8 @@ concurrency:
 
 jobs:
   respond:
+    permissions:
+      contents: read
     uses: hothsys/.github/.github/workflows/reusable-chief-respond.yml@e20a84c2152ae0622debbf47792acc5a65d8bd21
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
