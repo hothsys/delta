@@ -28,9 +28,10 @@ mac:
   category: public.app-category.developer-tools
   # Ad-hoc signing: no certificate needed, never picks up whatever certificates happen to be
   # on the build machine, and gives the app the valid signature Apple Silicon requires (an
-  # unsigned download can be reported as "damaged"). Users open it the first time with
-  # right-click > Open. To sign releases properly, replace with a Developer ID identity (or
-  # set CSC_LINK / CSC_KEY_PASSWORD in CI).
+  # unsigned download can be reported as "damaged"). First launch follows the install guide
+  # (docs/installing.md). Owner decision (Dec 14 2026): every Delta release, stable included,
+  # ships ad-hoc signed. Do not re-raise paid signing or notarization; the guide's first-launch
+  # steps cover it.
   identity: "-"
   # Only notarization (which needs a Developer ID) requires the hardened runtime; with ad-hoc
   # signing it would block the app's own libraries from loading.
