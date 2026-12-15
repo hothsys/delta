@@ -15,6 +15,18 @@ export interface EolCounts {
   cr: number;
 }
 
+/**
+ * A file version as last read or saved: what a normal save expects to still find on disk.
+ * Identity (device and inode) is part of it, not just size and mtime, so a replacement
+ * that preserves size and mtime is still a different version.
+ */
+export interface FileVersion {
+  dev: number;
+  ino: number;
+  mtimeMs: number;
+  size: number;
+}
+
 export interface LoadedFile {
   path: string;
   /** File name without directories. */
@@ -30,17 +42,13 @@ export interface LoadedFile {
   /** Size on disk in bytes. */
   size: number;
   mtimeMs: number;
+  /** The version token a normal save of this side carries as its expected version. */
+  version: FileVersion;
 }
 
 export type ReadResult =
   | { ok: true; file: LoadedFile }
   | { ok: false; path: string; reason: "binary" | "error"; message: string };
-
-/** A file version as last read or saved: what a normal save expects to still find on disk. */
-export interface FileVersion {
-  mtimeMs: number;
-  size: number;
-}
 
 export interface SaveRequest {
   path: string;
@@ -60,7 +68,16 @@ export interface SaveRequest {
 }
 
 export type SaveResult =
-  | { ok: true; path: string; name: string; mtimeMs: number; size: number; encoding: TextEncoding }
+  | {
+      ok: true;
+      path: string;
+      name: string;
+      mtimeMs: number;
+      size: number;
+      /** The version of the file actually published, for the next normal save. */
+      version: FileVersion;
+      encoding: TextEncoding;
+    }
   | { ok: false; conflict: true; path: string; name: string; message: string }
   | { ok: false; conflict?: false; message: string };
 

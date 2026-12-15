@@ -1,7 +1,9 @@
-import { link, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { type FileHandle, link, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
   EolCounts,
+  FileVersion,
   LineEnding,
   ReadResult,
   SaveRequest,
@@ -73,6 +75,7 @@ export async function readTextFile(
             asciiOnly: decoded.encoding === "utf8" && isAscii(buf),
             size: info.size,
             mtimeMs: info.mtimeMs,
+            version: versionOf(info),
           },
         };
       } finally {
@@ -90,8 +93,12 @@ export async function readTextFile(
 
 export async function writeTextFile(
   req: SaveRequest,
-  // Test seam: runs after the new content is staged, before the final version check.
-  hooks: { afterStage?: () => Promise<void> | void } = {},
+  // Test seams: afterStage runs after staging, before the final version check;
+  // afterPublish runs once the new file is at the path, before its identity is verified.
+  hooks: {
+    afterStage?: () => Promise<void> | void;
+    afterPublish?: () => Promise<void> | void;
+  } = {},
 ): Promise<SaveResult> {
   const t0 = performance.now();
   try {
@@ -120,17 +127,21 @@ export async function writeTextFile(
       exclusive: guarded && req.expected === null,
       beforePublish: guarded ? async () => (await saveConflict(req)) === null : undefined,
       afterStage: hooks.afterStage,
+      afterPublish: hooks.afterPublish,
     });
     if (!published) {
+      // Either the final check refused to publish, or the file at the path is no longer
+      // the one just published (replaced or deleted in between), so no version token for
+      // Delta's text can be issued. A conflict asks for Overwrite or Reload instead of
+      // pairing Delta's text with another editor's version.
       log.info("files", "Save conflict: file changed on disk", {
         path: req.path,
       });
       return conflictResult(req.path);
     }
-    const info = await stat(req.path);
     log.info("files", "Saved", {
       path: req.path,
-      bytes: info.size,
+      bytes: published.size,
       encoding,
       converted: encoding !== req.encoding ? `${req.encoding} to ${encoding}` : undefined,
       ms: Math.round(performance.now() - t0),
@@ -139,8 +150,9 @@ export async function writeTextFile(
       ok: true,
       path: req.path,
       name: basename(req.path),
-      mtimeMs: info.mtimeMs,
-      size: info.size,
+      mtimeMs: published.mtimeMs,
+      size: published.size,
+      version: published,
       encoding,
     };
   } catch (err) {
@@ -162,9 +174,23 @@ async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
   const matches =
     expected === null
       ? info === null
-      : info !== null && info.mtimeMs === expected?.mtimeMs && info.size === expected?.size;
+      : info !== null && expected !== undefined && sameVersion(versionOf(info), expected);
   if (matches) return null;
   return conflictResult(req.path);
+}
+
+/** The identity-aware version token for a stat result. */
+function versionOf(info: Stats): FileVersion {
+  return {
+    dev: info.dev,
+    ino: info.ino,
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+  };
+}
+
+function sameVersion(a: FileVersion, b: FileVersion): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
 }
 
 function conflictResult(path: string): SaveResult {
@@ -183,61 +209,107 @@ function conflictResult(path: string): SaveResult {
  * the new content goes to a temporary file beside it, which then replaces it in one step,
  * keeping its permissions. A file that is a symbolic link or has other hard links is written
  * in place instead, so the link survives.
+ *
+ * Returns the version of the file actually published, carried from the staged file (or the
+ * opened in-place file), never from an independent stat of the pathname after the write:
+ * if another editor replaced the file immediately after publish, the pathname's version is
+ * theirs, and issuing it with this text would let the next save overwrite their edit.
+ * Returns null when nothing was published (the final check refused, or an exclusive publish
+ * found the path taken) or when the published identity can no longer be established at the
+ * path (replaced or deleted after publish).
  */
 export async function writeFileAtomic(
   path: string,
   data: Buffer | string,
   mode = 0o666,
   options: {
-    /** Publish only if `path` still does not exist (atomic, via link); false if it appeared. */
+    /** Publish only if `path` still does not exist (atomic, via link); null if it appeared. */
     exclusive?: boolean;
-    /** Last check before publishing; returning false aborts, cleans up, and returns false. */
+    /** Last check before publishing; returning false aborts, cleans up, and returns null. */
     beforePublish?: () => Promise<boolean>;
     /** Test seam: runs after staging and syncing, before `beforePublish`. */
     afterStage?: () => Promise<void> | void;
+    /** Test seam: runs after publish, before the published identity is verified. */
+    afterPublish?: () => Promise<void> | void;
   } = {},
-): Promise<boolean> {
+): Promise<FileVersion | null> {
   const existing = await lstat(path).catch(() => null);
   if (existing && (existing.isSymbolicLink() || existing.nlink > 1)) {
     await options.afterStage?.();
-    if (options.beforePublish && !(await options.beforePublish())) return false;
+    if (options.beforePublish && !(await options.beforePublish())) return null;
+    // Written through an opened handle, so the published identity is the file written,
+    // even if the path is replaced while or just after it is written. A missing side
+    // behind a link is created exclusively, so an intervening creation of the target is
+    // reported instead of overwritten.
+    let handle: FileHandle;
     try {
-      // A missing side behind a link is created exclusively, so an intervening creation
-      // of the target is reported instead of overwritten.
-      await writeFile(path, data, options.exclusive ? { flag: "wx" } : undefined);
+      handle = await open(path, options.exclusive ? "wx" : "r+");
     } catch (err) {
-      if (options.exclusive && (err as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (options.exclusive && code === "EEXIST") return null;
+      if (!options.exclusive && code === "ENOENT") {
+        // A dangling link whose target is still missing: create it exclusively, and if
+        // it appeared in the meantime, write that file in place instead.
+        handle = await open(path, "wx").catch(async (createErr: NodeJS.ErrnoException) => {
+          if (createErr.code !== "EEXIST") throw createErr;
+          return open(path, "r+");
+        });
+      } else throw err;
     }
-    return true;
+    try {
+      await handle.truncate(0);
+      await handle.writeFile(data);
+      const published = versionOf(await handle.stat());
+      await options.afterPublish?.();
+      const atPath = await stat(path).catch(() => null);
+      // In place, nothing renames the file, so the path must still hold exactly the
+      // version written.
+      return atPath !== null && sameVersion(versionOf(atPath), published) ? published : null;
+    } finally {
+      await handle.close();
+    }
   }
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${Date.now()}.delta-tmp`);
   try {
     await writeFile(tmp, data, { mode: existing ? existing.mode & 0o7777 : mode });
     const handle = await open(tmp, "r+");
+    let staged: FileVersion;
     try {
       await handle.sync();
+      // The staged file's identity is what publish carries to the path.
+      staged = versionOf(await handle.stat());
     } finally {
       await handle.close();
     }
     await options.afterStage?.();
     if (options.beforePublish && !(await options.beforePublish())) {
       await rm(tmp, { force: true });
-      return false;
+      return null;
     }
     if (options.exclusive) {
       try {
         await link(tmp, path);
       } catch (err) {
         await rm(tmp, { force: true });
-        if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return null;
         throw err;
       }
       await rm(tmp, { force: true });
     } else {
       await rename(tmp, path);
     }
-    return true;
+    await options.afterPublish?.();
+    const atPath = await stat(path).catch(() => null);
+    if (atPath === null) return null;
+    const published = versionOf(atPath);
+    // Identity, size, and mtime tie the path to the staged file. A replacement after
+    // publish has a different identity and issues no token at all.
+    const stillPublished =
+      published.dev === staged.dev &&
+      published.ino === staged.ino &&
+      published.size === staged.size &&
+      published.mtimeMs === staged.mtimeMs;
+    return stillPublished ? published : null;
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;

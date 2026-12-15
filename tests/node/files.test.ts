@@ -1,10 +1,13 @@
 import {
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,7 +141,7 @@ describe("reading and writing files", () => {
       path: p,
       text: "two\n",
       encoding: "utf8",
-      expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+      expected: read.file.version,
     });
     expect(saved).toMatchObject({ ok: true });
     expect(readFileSync(p, "utf8")).toBe("two\n");
@@ -148,7 +151,7 @@ describe("reading and writing files", () => {
         path: p,
         text: "three\n",
         encoding: "utf8",
-        expected: { mtimeMs: saved.mtimeMs, size: saved.size },
+        expected: saved.version,
       }),
     ).toMatchObject({ ok: true });
     expect(readFileSync(p, "utf8")).toBe("three\n");
@@ -159,7 +162,7 @@ describe("reading and writing files", () => {
     writeFileSync(p, "opened\n");
     const read = await readTextFile(p);
     if (!read.ok) throw new Error("read failed");
-    const expected = { mtimeMs: read.file.mtimeMs, size: read.file.size };
+    const expected = read.file.version;
     writeFileSync(p, "changed elsewhere, longer\n");
     expect(
       await writeTextFile({ path: p, text: "mine\n", encoding: "utf8", expected }),
@@ -210,7 +213,7 @@ describe("reading and writing files", () => {
         path: p,
         text: "mine\n",
         encoding: "utf8",
-        expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+        expected: read.file.version,
       }),
     ).toMatchObject({ ok: false, conflict: true, name: "deleted.txt" });
   });
@@ -259,7 +262,7 @@ describe("reading and writing files", () => {
         path: p,
         text: "mine\n",
         encoding: "utf8",
-        expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+        expected: read.file.version,
       },
       // Lands after the temp file is written and synced, before it is published.
       {
@@ -279,7 +282,7 @@ describe("reading and writing files", () => {
         path: p,
         text: "mine\n",
         encoding: "utf8",
-        expected: { mtimeMs: read.file.mtimeMs, size: read.file.size },
+        expected: read.file.version,
         overwriteConfirmed: true,
       }),
     ).toMatchObject({ ok: true });
@@ -310,8 +313,123 @@ describe("reading and writing files", () => {
         return true;
       },
     });
-    expect(published).toBe(false);
+    expect(published).toBeNull();
     expect(readFileSync(q, "utf8")).toBe("created at the boundary\n");
     expect(readdirSync(sub).filter((name) => name.includes("delta-tmp"))).toEqual([]);
+  });
+
+  it("issues no token when another editor replaces the file immediately after publish", async () => {
+    const sub = mkdtempSync(join(dir, "afterpublish-"));
+    const p = join(sub, "raced.txt");
+    writeFileSync(p, "opened\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    const result = await writeTextFile(
+      { path: p, text: "mine\n", encoding: "utf8", expected: read.file.version },
+      {
+        // The other editor publishes over Delta's file before Delta can issue the next
+        // token, as a save landing in that window would.
+        afterPublish: () => {
+          writeFileSync(join(sub, "incoming.txt"), "other editor\n");
+          renameSync(join(sub, "incoming.txt"), p);
+        },
+      },
+    );
+    // A conflict requiring Reload (or explicit Overwrite), never Delta's text paired
+    // with the other editor's token.
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "raced.txt" });
+    expect(readFileSync(p, "utf8")).toBe("other editor\n");
+    // The next normal save, still carrying the pre-save token, conflicts too and
+    // leaves the intervening edit untouched.
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine again\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "raced.txt" });
+    expect(readFileSync(p, "utf8")).toBe("other editor\n");
+    // The explicit Overwrite path still writes, and its token saves normally after.
+    const overwritten = await writeTextFile({
+      path: p,
+      text: "mine\n",
+      encoding: "utf8",
+      expected: read.file.version,
+      overwriteConfirmed: true,
+    });
+    expect(overwritten).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine\n");
+    if (!overwritten.ok) throw new Error("overwrite failed");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine, saved again\n",
+        encoding: "utf8",
+        expected: overwritten.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine, saved again\n");
+  });
+
+  it("conflicts on a same-size replacement with a preserved mtime", async () => {
+    const sub = mkdtempSync(join(dir, "preserved-"));
+    const p = join(sub, "same.txt");
+    writeFileSync(p, "aaaa\n");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    utimesSync(p, when, when);
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    // Replaced by a different file with the same size and the mtime restored, so size
+    // and mtime alone cannot tell it apart from the version that was opened.
+    writeFileSync(join(sub, "incoming.txt"), "bbbb\n");
+    utimesSync(join(sub, "incoming.txt"), when, when);
+    renameSync(join(sub, "incoming.txt"), p);
+    expect(statSync(p).size).toBe(read.file.version.size);
+    expect(statSync(p).mtimeMs).toBe(read.file.version.mtimeMs);
+    expect(statSync(p).ino).not.toBe(read.file.version.ino);
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "same.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+  });
+
+  it("issues no token when a linked file is replaced immediately after an in-place save", async () => {
+    const sub = mkdtempSync(join(dir, "linkrace-"));
+    const target = join(sub, "target.txt");
+    const link = join(sub, "link.txt");
+    writeFileSync(target, "opened, longer\n");
+    symlinkSync(target, link);
+    const read = await readTextFile(link);
+    if (!read.ok) throw new Error("read failed");
+    const result = await writeTextFile(
+      { path: link, text: "mine\n", encoding: "utf8", expected: read.file.version },
+      {
+        afterPublish: () => {
+          writeFileSync(join(sub, "incoming.txt"), "other editor\n");
+          renameSync(join(sub, "incoming.txt"), target);
+        },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "link.txt" });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf8")).toBe("other editor\n");
+    // Explicit Overwrite still writes through the link, truncating to the shorter text.
+    expect(
+      await writeTextFile({
+        path: link,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+        overwriteConfirmed: true,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf8")).toBe("mine\n");
   });
 });

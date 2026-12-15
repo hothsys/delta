@@ -310,11 +310,7 @@ export function App() {
     // A normal save carries the version the side was opened or last saved at (null for a
     // missing side), checked where the file is written. Save As writes to a chosen path
     // and sends no version, so it is unaffected.
-    const expected = chosen
-      ? undefined
-      : source.file
-        ? { mtimeMs: source.file.mtimeMs, size: source.file.size }
-        : null;
+    const expected = chosen ? undefined : source.file ? source.file.version : null;
     // A file being created (missing from one folder) follows its counterpart's conventions.
     const other = side === "a" ? "b" : "a";
     const model = source.file ?? sources[other].file;
@@ -398,6 +394,7 @@ export function App() {
             eol,
             mtimeMs: result.mtimeMs,
             size: result.size,
+            version: result.version,
             // Saving writes every line with one ending, which settles mixed endings.
             eolCounts: savedEolCounts(fileLineCount(doc.lines), eol, trailingNewline),
             asciiOnly: result.encoding === "utf8" && isAsciiText(text),

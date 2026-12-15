@@ -186,7 +186,7 @@ describe("security", () => {
           path: join(base, "x.txt"),
           text: "x",
           encoding: "utf8",
-          expected: { mtimeMs: "soon", size: 1 },
+          expected: { dev: 1, ino: 2, mtimeMs: "soon", size: 1 },
         })
       ).status,
     ).toBe(400);
@@ -219,7 +219,7 @@ describe("API routes", () => {
     expect(readFileSync(target)).toEqual(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
     // A stale version token is a conflict over HTTP too, and leaves the file untouched;
     // the separate confirmed-overwrite request then writes.
-    const expected = { mtimeMs: saved.mtimeMs, size: saved.size };
+    const expected = saved.version;
     writeFileSync(target, "changed elsewhere, longer\n");
     const conflict = (
       await api("/api/save", { path: target, text: "mine\n", encoding: "utf8", expected })
