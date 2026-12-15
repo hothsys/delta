@@ -920,15 +920,22 @@ async function run() {
       8000,
     ),
   );
-  // Observe the affected folder's row before changing the file inside it, then wait
-  // (bounded) for that row alone to reach the expected state. An unrelated watcher
-  // event cannot satisfy this, and a folder that never updates fails visibly.
+  // Pin the affected folder row's state before and after the write: it must start
+  // as same, and the wait below only resolves when that exact row reaches different
+  // after the write. An unrelated watcher event cannot satisfy this, a row that was
+  // already different cannot pass, and a folder that never updates fails visibly.
+  const subBefore = await rowStatus("sub");
+  check("the sub folder starts as the same", subBefore === "same", subBefore);
   await js(
     `window.__subUpdated = new Promise((resolve) => {
       const row = () =>
         [...document.querySelectorAll('.frow')].find((r) =>
           r.querySelector('.fcell:not(.missing)')?.innerText.includes('sub'),
         );
+      if (!row()?.classList.contains('st-same')) {
+        resolve(false);
+        return;
+      }
       const observer = new MutationObserver(() => {
         if (row()?.classList.contains('st-different')) {
           observer.disconnect();
@@ -943,10 +950,12 @@ async function run() {
     }); true`,
   );
   writeFileSync(join(R, "sub", "nested.txt"), "changed again\n");
+  const subUpdated = await js(`window.__subUpdated`);
+  const subAfter = await rowStatus("sub");
   check(
     "a change inside a folder updates the folder",
-    await js(`window.__subUpdated`),
-    await rowStatus("sub"),
+    subUpdated && subAfter === "different",
+    subAfter,
   );
   check(
     "by updating just those entries, not scanning again",
