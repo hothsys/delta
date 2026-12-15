@@ -1,4 +1,4 @@
-import { lstat, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
   EolCounts,
@@ -13,58 +13,120 @@ import { log } from "./log";
 /** A NUL byte in the first this-many bytes (outside UTF-16) marks a file as binary. */
 export const BINARY_SNIFF_BYTES = 8000;
 
-export async function readTextFile(path: string): Promise<ReadResult> {
+export async function readTextFile(
+  path: string,
+  // Test seam: runs after the bytes are captured, before stability is checked.
+  hooks: { afterCapture?: () => Promise<void> | void } = {},
+): Promise<ReadResult> {
   const t0 = performance.now();
   try {
-    const [buf, info] = await Promise.all([readFile(path), stat(path)]);
-    const decoded = decode(buf);
-    if (!decoded) {
-      log.info("files", "Not a text file", { path, bytes: info.size });
-      return { ok: false, path, reason: "binary", message: binaryMessage(path) };
+    // Bytes and metadata come from the same opened file, and the capture is retried if the
+    // file (or the path, by atomic replace) changed during it, so the version token handed
+    // to Save always describes the text actually returned, never a mix of two versions.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const handle = await open(path, "r");
+      try {
+        const before = await handle.stat();
+        const buf = await handle.readFile();
+        await hooks.afterCapture?.();
+        const info = await handle.stat();
+        const atPath = await stat(path).catch(() => null);
+        const stable =
+          buf.length === info.size &&
+          before.dev === info.dev &&
+          before.ino === info.ino &&
+          before.size === info.size &&
+          before.mtimeMs === info.mtimeMs &&
+          before.ctimeMs === info.ctimeMs &&
+          atPath !== null &&
+          atPath.dev === info.dev &&
+          atPath.ino === info.ino &&
+          atPath.size === info.size &&
+          atPath.mtimeMs === info.mtimeMs;
+        if (!stable) continue;
+        const decoded = decode(buf);
+        if (!decoded) {
+          log.info("files", "Not a text file", { path, bytes: info.size });
+          return {
+            ok: false,
+            path,
+            reason: "binary",
+            message: binaryMessage(path),
+          };
+        }
+        log.debug("files", "Read", {
+          path,
+          bytes: info.size,
+          encoding: decoded.encoding,
+          ms: Math.round(performance.now() - t0),
+        });
+        const eolCounts = countEols(decoded.text);
+        return {
+          ok: true,
+          file: {
+            path,
+            name: basename(path),
+            text: decoded.text,
+            encoding: decoded.encoding,
+            eol: dominantEol(eolCounts),
+            eolCounts,
+            asciiOnly: decoded.encoding === "utf8" && isAscii(buf),
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          },
+        };
+      } finally {
+        await handle.close();
+      }
     }
-    log.debug("files", "Read", {
-      path,
-      bytes: info.size,
-      encoding: decoded.encoding,
-      ms: Math.round(performance.now() - t0),
-    });
-    const eolCounts = countEols(decoded.text);
-    return {
-      ok: true,
-      file: {
-        path,
-        name: basename(path),
-        text: decoded.text,
-        encoding: decoded.encoding,
-        eol: dominantEol(eolCounts),
-        eolCounts,
-        asciiOnly: decoded.encoding === "utf8" && isAscii(buf),
-        size: info.size,
-        mtimeMs: info.mtimeMs,
-      },
-    };
+    const message = `${basename(path)} changed while it was being read. Try opening it again.`;
+    log.warn("files", "Could not read", { path, error: message });
+    return { ok: false, path, reason: "error", message };
   } catch (err) {
     log.warn("files", "Could not read", { path, error: errorMessage(err) });
     return { ok: false, path, reason: "error", message: errorMessage(err) };
   }
 }
 
-export async function writeTextFile(req: SaveRequest): Promise<SaveResult> {
+export async function writeTextFile(
+  req: SaveRequest,
+  // Test seam: runs after the new content is staged, before the final version check.
+  hooks: { afterStage?: () => Promise<void> | void } = {},
+): Promise<SaveResult> {
   const t0 = performance.now();
   try {
     // Checked here, at the point of writing, so a change the watch poll has not noticed
     // yet is still caught. A conflict leaves the file on disk untouched.
-    if (!req.overwriteConfirmed && req.expected !== undefined) {
+    const guarded = !req.overwriteConfirmed && req.expected !== undefined;
+    if (guarded) {
       const conflict = await saveConflict(req);
       if (conflict) {
-        log.info("files", "Save conflict: file changed on disk", { path: req.path });
+        log.info("files", "Save conflict: file changed on disk", {
+          path: req.path,
+        });
         return conflict;
       }
     }
     // Latin-1 cannot represent characters typed beyond U+00FF; fall back to UTF-8 rather than lose them.
     const encoding: TextEncoding =
       req.encoding === "latin1" && /[\u0100-\uffff]/.test(req.text) ? "utf8" : req.encoding;
-    await writeFileAtomic(req.path, encode(req.text, encoding));
+    // The version is checked again at the final replacement boundary, after staging, so an
+    // outside edit made while the temp file was written and synced is a conflict, not a
+    // silent overwrite. A missing side publishes exclusively, so a file created in the
+    // meantime cannot be overwritten either. For a pre-existing file this is a recheck
+    // immediately before rename, not an atomic compare-and-swap: no portable OS primitive
+    // offers that for replacing an existing path.
+    const published = await writeFileAtomic(req.path, encode(req.text, encoding), 0o666, {
+      exclusive: guarded && req.expected === null,
+      beforePublish: guarded ? async () => (await saveConflict(req)) === null : undefined,
+      afterStage: hooks.afterStage,
+    });
+    if (!published) {
+      log.info("files", "Save conflict: file changed on disk", {
+        path: req.path,
+      });
+      return conflictResult(req.path);
+    }
     const info = await stat(req.path);
     log.info("files", "Saved", {
       path: req.path,
@@ -82,7 +144,10 @@ export async function writeTextFile(req: SaveRequest): Promise<SaveResult> {
       encoding,
     };
   } catch (err) {
-    log.error("files", "Could not save", { path: req.path, error: errorMessage(err) });
+    log.error("files", "Could not save", {
+      path: req.path,
+      error: errorMessage(err),
+    });
     return { ok: false, message: errorMessage(err) };
   }
 }
@@ -99,11 +164,15 @@ async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
       ? info === null
       : info !== null && info.mtimeMs === expected?.mtimeMs && info.size === expected?.size;
   if (matches) return null;
-  const name = basename(req.path);
+  return conflictResult(req.path);
+}
+
+function conflictResult(path: string): SaveResult {
+  const name = basename(path);
   return {
     ok: false,
     conflict: true,
-    path: req.path,
+    path,
     name,
     message: `${name} changed on disk since it was opened or last saved.`,
   };
@@ -119,9 +188,29 @@ export async function writeFileAtomic(
   path: string,
   data: Buffer | string,
   mode = 0o666,
-): Promise<void> {
+  options: {
+    /** Publish only if `path` still does not exist (atomic, via link); false if it appeared. */
+    exclusive?: boolean;
+    /** Last check before publishing; returning false aborts, cleans up, and returns false. */
+    beforePublish?: () => Promise<boolean>;
+    /** Test seam: runs after staging and syncing, before `beforePublish`. */
+    afterStage?: () => Promise<void> | void;
+  } = {},
+): Promise<boolean> {
   const existing = await lstat(path).catch(() => null);
-  if (existing && (existing.isSymbolicLink() || existing.nlink > 1)) return writeFile(path, data);
+  if (existing && (existing.isSymbolicLink() || existing.nlink > 1)) {
+    await options.afterStage?.();
+    if (options.beforePublish && !(await options.beforePublish())) return false;
+    try {
+      // A missing side behind a link is created exclusively, so an intervening creation
+      // of the target is reported instead of overwritten.
+      await writeFile(path, data, options.exclusive ? { flag: "wx" } : undefined);
+    } catch (err) {
+      if (options.exclusive && (err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    }
+    return true;
+  }
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${Date.now()}.delta-tmp`);
   try {
     await writeFile(tmp, data, { mode: existing ? existing.mode & 0o7777 : mode });
@@ -131,7 +220,24 @@ export async function writeFileAtomic(
     } finally {
       await handle.close();
     }
-    await rename(tmp, path);
+    await options.afterStage?.();
+    if (options.beforePublish && !(await options.beforePublish())) {
+      await rm(tmp, { force: true });
+      return false;
+    }
+    if (options.exclusive) {
+      try {
+        await link(tmp, path);
+      } catch (err) {
+        await rm(tmp, { force: true });
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw err;
+      }
+      await rm(tmp, { force: true });
+    } else {
+      await rename(tmp, path);
+    }
+    return true;
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
