@@ -104,6 +104,7 @@ export type Command =
   | "undo"
   | "redo"
   | "select-all"
+  | "find"
   | "compare-folders"
   | "toggle-theme"
   | "next-difference"

@@ -11,3 +11,4 @@ Use **Cmd**. They work in both versions; the browser version also has File, Edit
 | F7 / Shift+F7 | Next / previous difference (also the ↓ and ↑ arrows in the middle of the toolbar): the difference is outlined in both panes and the toolbar shows which one it is, e.g. "2 of 5 differences" |
 | F5 | Reload files from disk (or rescan folders) |
 | Cmd+A | Select all in the current pane |
+| Cmd+F (Ctrl+F off macOS) | Focus Find in the open diff and select the existing query. While Prettify is on or no file comparison is open, Delta leaves the browser shortcut alone. |

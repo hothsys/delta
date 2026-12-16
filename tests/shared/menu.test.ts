@@ -43,6 +43,9 @@ describe("commandForKey", () => {
     expect(commandForKey(key("F7", { shift: true }), false)).toBe("previous-difference");
     expect(commandForKey(key("w", { meta: true }), true)).toBeNull();
     expect(commandForKey(key("s"), true)).toBeNull();
+    expect(commandForKey(key("f", { meta: true }), true)).toBe("find");
+    expect(commandForKey(key("f", { ctrl: true }), false)).toBe("find");
+    expect(commandForKey(key("f", { ctrl: true }), true)).toBeNull();
   });
 });
 
@@ -73,6 +76,7 @@ describe("MENU", () => {
         "undo",
         "redo",
         "select-all",
+        "find",
         "toggle-theme",
         "toggle-prettify",
         "toggle-debug-logging",
