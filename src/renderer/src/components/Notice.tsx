@@ -3,6 +3,8 @@ export interface NoticeState {
   text: string;
   /** Optional buttons shown before Dismiss. */
   actions?: { label: string; run: () => void }[];
+  /** Set on a save-conflict prompt, so the watch notice for the same change cannot replace it. */
+  saveConflictPath?: string;
 }
 
 /** A dismissable bar under the toolbar for errors and questions that should not block. */

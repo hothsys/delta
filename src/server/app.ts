@@ -65,6 +65,30 @@ const oneOf = <T extends string>(v: unknown, name: string, allowed: readonly T[]
     throw new BadRequest(`"${name}" must be one of ${allowed.join(", ")}.`);
   return v as T;
 };
+/** A save's expected file version: absent (Save As), null (missing side), or the identity-aware token. */
+const expectedVersion = (v: unknown): SaveRequest["expected"] => {
+  if (v === undefined || v === null) return v;
+  const o = v as Record<string, unknown>;
+  const fields = ["dev", "ino", "mtimeMs", "size"] as const;
+  if (
+    typeof v !== "object" ||
+    fields.some((f) => typeof o[f] !== "number" || !Number.isFinite(o[f]))
+  )
+    throw new BadRequest(
+      '"expected" must be null or an object with numeric dev, ino, mtimeMs and size.',
+    );
+  return {
+    dev: o.dev as number,
+    ino: o.ino as number,
+    mtimeMs: o.mtimeMs as number,
+    size: o.size as number,
+  };
+};
+/** Only the separate confirmed-overwrite request carries this; anything else is refused. */
+const overwriteConfirmed = (v: unknown): SaveRequest["overwriteConfirmed"] => {
+  if (v === undefined || v === true) return v;
+  throw new BadRequest('"overwriteConfirmed" must be true when present.');
+};
 
 /**
  * Delta's local web server: the interface plus a JSON API mirroring the desktop app's bridge
@@ -112,6 +136,8 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
           "utf16be",
           "latin1",
         ]),
+        expected: expectedVersion(b.expected),
+        overwriteConfirmed: overwriteConfirmed(b.overwriteConfirmed),
       };
       const result = await writeTextFile(req);
       if (result.ok) noteOwnWrite(result.path, result.mtimeMs);

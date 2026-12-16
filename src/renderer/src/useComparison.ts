@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Anchor, DiffBlock, LineDiffOptions, SplitText } from "../../engine";
-import type { EolCounts, LineEnding, LoadedFile, TextEncoding } from "../../shared/api";
+import type {
+  EolCounts,
+  FileVersion,
+  LineEnding,
+  LoadedFile,
+  TextEncoding,
+} from "../../shared/api";
 import { addAnchor, removeAnchor, transformAnchors } from "./model/anchors";
 import { patchRows, type RowModel, type Side } from "./model/rowModel";
 import { applyOp, type EditOp, editorLines, invertOp, type Selection } from "./model/textEdit";
@@ -51,6 +57,8 @@ export interface Source {
     mtimeMs: number;
     /** For the status line under the pane: as last read or saved. */
     size: number;
+    /** The identity-aware version a normal save expects to still find on disk. */
+    version: FileVersion;
     eolCounts: EolCounts;
     asciiOnly: boolean;
   };
@@ -72,6 +80,7 @@ export const fromFile = (f: LoadedFile): Source => ({
     eol: f.eol,
     mtimeMs: f.mtimeMs,
     size: f.size,
+    version: f.version,
     eolCounts: f.eolCounts,
     asciiOnly: f.asciiOnly,
   },
