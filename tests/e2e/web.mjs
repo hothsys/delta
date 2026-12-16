@@ -214,6 +214,31 @@ const type = async (text) => {
   for (const ch of text) await key(ch);
 };
 /** A real click at the centre of an element (or `dx` pixels from its left edge). */
+/** Installs a one-time record of every keydown the page sees (delta#135). */
+async function ensureKeyRecorder() {
+  await js(
+    `if (!window.__e2eKeysRec) { window.__e2eKeysRec = true; window.__e2eKeys = []; window.addEventListener('keydown', (e) => window.__e2eKeys.push(e.key), true); }`,
+  );
+}
+/** Sends F7 until the page both saw the key and reached stateExpr (delta#135).
+ * On a cold first CI pass the very first CDP keystroke can vanish before it
+ * reaches the page; the witness separates that harness loss from an app-side
+ * swallow. Resend only when the page never saw the key: once a navigation
+ * lands its state persists, so re-sending after a real landing would move on
+ * to the next difference. */
+async function f7Until(stateExpr, tries = 3) {
+  await ensureKeyRecorder();
+  for (let i = 0; i < tries; i++) {
+    const before = await js(`window.__e2eKeys.length`);
+    await key("F7");
+    const arrived = await waitFor(`window.__e2eKeys.length > ${before}`, 2000);
+    if (await waitFor(stateExpr, 4000)) return true;
+    if (arrived) break;
+  }
+  return false;
+}
+const f7Witness = () =>
+  js(`window.__e2eKeys ? window.__e2eKeys.filter((k) => k === 'F7').length : -1`);
 async function clickEl(selector, { dx, index = 0, count = 1 } = {}) {
   const p = await js(
     `(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: Math.round(${dx === undefined ? "r.left + r.width / 2" : `r.left + ${dx}`}), y: Math.round(r.top + r.height / 2) }; })()`,
@@ -319,11 +344,13 @@ async function run() {
     s1,
   );
   await clickEl(".pane-b .row", { dx: 120 });
-  await key("F7");
   check(
     "F7 goes to the first difference",
-    await waitFor(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`),
-    await js(`document.querySelector('.detail-b .detail-ln')?.innerText`),
+    await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`),
+    (await js(`document.querySelector('.detail-b .detail-ln')?.innerText`)) +
+      " (F7 keydowns seen: " +
+      (await f7Witness()) +
+      ")",
   );
   // The line number shown in the strip, from whichever side has a line on that row.
   const detailLine = () =>
@@ -358,11 +385,13 @@ async function run() {
   await clickEl(".pane-b .row", { dx: 120 }); // line 1, outside the difference
   check(
     "clicking elsewhere clears the outline and the count",
-    (await js(`document.querySelectorAll('.diff-landed').length`)) === 0 &&
-      (await stats())?.startsWith("3 differences"),
+    await waitFor(
+      `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`,
+    ),
     await stats(),
   );
-  await key("F7"); // back to the first difference, on the right, for the steps below
+  // Back to the first difference, on the right, for the steps below.
+  await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`);
   check(
     "the arrows sit in the middle of the toolbar",
     await js(
