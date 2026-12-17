@@ -61,6 +61,13 @@ export interface SelectionEditingOptions {
   charWidth: number;
 }
 
+type SelectOptions = {
+  reveal?: boolean;
+  keepGoal?: boolean;
+  /** A pointer click dismisses a jump only if it selects a different pane or line. */
+  clearLandingOnMove?: boolean;
+};
+
 /** Everything DiffView needs to own the caret, the selections and text editing. */
 export interface SelectionEditing {
   inputs: Record<Side, RefObject<HTMLTextAreaElement | null>>;
@@ -72,7 +79,7 @@ export interface SelectionEditing {
   blurPane: () => void;
   /** The selection as the editor sees it: clamped, since edits elsewhere can invalidate it. */
   selOf: (side: Side) => Selection;
-  select: (side: Side, s: Selection, opts?: { reveal?: boolean; keepGoal?: boolean }) => void;
+  select: (side: Side, s: Selection, opts?: SelectOptions) => void;
   selectAll: () => void;
   rowOfLine: (side: Side, line: number) => number;
   /**
@@ -128,6 +135,18 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
   /** Where the last F7/Shift+F7 put the caret, and the row of the change it went to. */
   const lastJump = useRef<{ side: Side; line: number; row: number } | null>(null);
 
+  /**
+   * The difference F7 or the toolbar arrows moved to, outlined in both panes (with a flash on
+   * arrival) so it's obvious where it is. It stays while the caret is where the jump put it;
+   * clicking elsewhere, typing or a re-diff clears it. `flash` restarts the animation.
+   */
+  const [landed, setLanded] = useState<{
+    block: number;
+    side: Side;
+    line: number;
+    flash: number;
+  } | null>(null);
+
   // Selections can point past the end after edits elsewhere; always read them clamped.
   // This is the only accessor: keyboard and pointer consumers must use it, never raw state.
   const selOf = (side: Side): Selection => {
@@ -136,13 +155,14 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     return { anchor: clampPos(lines, s.anchor), head: clampPos(lines, s.head) };
   };
 
-  const select = (
-    side: Side,
-    s: Selection,
-    opts: { reveal?: boolean; keepGoal?: boolean } = {},
-  ) => {
+  const select = (side: Side, s: Selection, opts: SelectOptions = {}) => {
     if (!opts.keepGoal) goalColumn.current = null;
     if (opts.reveal) reveal.current = true;
+    if (opts.clearLandingOnMove) {
+      setLanded((prev) =>
+        prev && (prev.side !== side || prev.line !== s.head.line) ? null : prev,
+      );
+    }
     setSelections((prev) => ({ ...prev, [side]: s }));
   };
 
@@ -246,17 +266,6 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     });
   };
 
-  /**
-   * The difference F7 or the toolbar arrows moved to, outlined in both panes (with a flash on
-   * arrival) so it's obvious where it is. It stays while the caret is where the jump put it;
-   * clicking elsewhere, typing or a re-diff clears it. `flash` restarts the animation.
-   */
-  const [landed, setLanded] = useState<{
-    block: number;
-    side: Side;
-    line: number;
-    flash: number;
-  } | null>(null);
   // A new diff clears the landed outline.
   useEffect(() => {
     void blocks;

@@ -239,11 +239,30 @@ async function f7Until(stateExpr, tries = 3) {
 }
 const f7Witness = () =>
   js(`window.__e2eKeys ? window.__e2eKeys.filter((k) => k === 'F7').length : -1`);
-async function clickEl(selector, { dx, index = 0, count = 1 } = {}) {
+async function clickEl(selector, { dx, index = 0, count = 1, cdp = false } = {}) {
   const p = await js(
     `(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: Math.round(${dx === undefined ? "r.left + r.width / 2" : `r.left + ${dx}`}), y: Math.round(r.top + r.height / 2) }; })()`,
   );
   if (!p) throw new Error(`nothing matches ${selector}`);
+  if (cdp) {
+    const dbg = win.webContents.debugger;
+    if (!dbg.isAttached()) dbg.attach("1.3");
+    await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...p });
+    for (let i = 1; i <= count; i++) {
+      const event = { ...p, button: "left", clickCount: i };
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        ...event,
+        buttons: 1,
+      });
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        ...event,
+        buttons: 0,
+      });
+    }
+    return;
+  }
   win.webContents.sendInputEvent({ type: "mouseMove", ...p });
   for (let i = 1; i <= count; i++) {
     win.webContents.sendInputEvent({ type: "mouseDown", ...p, button: "left", clickCount: i });
@@ -353,7 +372,22 @@ async function run() {
       s1.includes("1 deleted"),
     s1,
   );
-  await clickEl(".pane-b .row", { dx: 120 });
+  const clickDiffRow = async (side, line) => {
+    await js(`window.__lastDiffClick = null; document.addEventListener('pointerdown', (e) => {
+      const row = e.target.closest('.pane .row');
+      const pane = row?.closest('.pane');
+      if (pane) window.__lastDiffClick = (pane.classList.contains('pane-a') ? 'a:' : 'b:') + row.querySelector('.ln')?.textContent;
+    }, {capture: true, once: true});`);
+    await clickEl(`.pane-${side} .row`, {
+      dx: 120,
+      index: line - 1,
+      cdp: process.platform === "linux",
+    });
+    return waitFor(`window.__lastDiffClick === ${JSON.stringify(`${side}:${line}`)}`);
+  };
+  const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`;
+  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`;
+  check("the click sets up the left pane", await clickDiffRow("a", 1));
   check(
     "F7 goes to the first difference",
     await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`),
@@ -387,20 +421,32 @@ async function run() {
   );
   check(
     "the difference landed on is outlined in both panes, and counted",
-    await waitFor(
-      `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`,
-    ),
+    await waitFor(landedOutline),
     await stats(),
   );
-  await clickEl(".pane-b .row", { dx: 120 }); // line 1, outside the difference
+  check(
+    "clicking the same line in the same pane keeps the outline and count",
+    (await clickDiffRow("a", 2)) && (await waitFor(landedOutline)),
+    await stats(),
+  );
+  check(
+    "clicking a different line in the same pane clears the outline and count",
+    (await clickDiffRow("a", 1)) && (await waitFor(clearedOutline)),
+    await stats(),
+  );
+  check("F7 lands in the left pane again", await f7Until(landedOutline), await stats());
   check(
     "clicking elsewhere clears the outline and the count",
-    await waitFor(
-      `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`,
-    ),
+    (await clickDiffRow("b", 1)) && (await waitFor(clearedOutline)),
+    `pointer reached ${(await js(`window.__lastDiffClick`)) ?? "none"}; ${await stats()}`,
+  );
+  check(
+    "returning to the old landing does not revive its outline and count",
+    (await clickDiffRow("a", 2)) && (await waitFor(clearedOutline)),
     await stats(),
   );
   // Back to the first difference, on the right, for the steps below.
+  check("the click sets up the right pane", await clickDiffRow("b", 1));
   await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`);
   check(
     "the arrows sit in the middle of the toolbar",

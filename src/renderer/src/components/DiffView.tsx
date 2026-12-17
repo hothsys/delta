@@ -646,7 +646,7 @@ export function DiffView(props: DiffViewProps) {
     } else {
       s = caretAt(pos);
     }
-    select(side, s);
+    select(side, s, { clearLandingOnMove: true });
     el.setPointerCapture(e.pointerId);
     drag.current = { side, anchor: s.anchor };
   };
