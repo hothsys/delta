@@ -239,11 +239,30 @@ async function f7Until(stateExpr, tries = 3) {
 }
 const f7Witness = () =>
   js(`window.__e2eKeys ? window.__e2eKeys.filter((k) => k === 'F7').length : -1`);
-async function clickEl(selector, { dx, index = 0, count = 1 } = {}) {
+async function clickEl(selector, { dx, index = 0, count = 1, cdp = false } = {}) {
   const p = await js(
     `(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: Math.round(${dx === undefined ? "r.left + r.width / 2" : `r.left + ${dx}`}), y: Math.round(r.top + r.height / 2) }; })()`,
   );
   if (!p) throw new Error(`nothing matches ${selector}`);
+  if (cdp) {
+    const dbg = win.webContents.debugger;
+    if (!dbg.isAttached()) dbg.attach("1.3");
+    await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...p });
+    for (let i = 1; i <= count; i++) {
+      const event = { ...p, button: "left", clickCount: i };
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        ...event,
+        buttons: 1,
+      });
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        ...event,
+        buttons: 0,
+      });
+    }
+    return;
+  }
   win.webContents.sendInputEvent({ type: "mouseMove", ...p });
   for (let i = 1; i <= count; i++) {
     win.webContents.sendInputEvent({ type: "mouseDown", ...p, button: "left", clickCount: i });
@@ -392,13 +411,18 @@ async function run() {
     ),
     await stats(),
   );
-  await clickEl(".pane-b .row", { dx: 120 }); // line 1, outside the difference
+  // On headless Linux, send this click through Chromium like the navigation keys.
+  // Witness the actual pointer target so a missing click is distinct from an app failure.
+  await js(`window.__clickAwayLine = null; document.addEventListener('pointerdown', (e) => {
+    window.__clickAwayLine = e.target.closest('.pane-b .row')?.querySelector('.ln')?.textContent ?? null;
+  }, {capture: true, once: true});`);
+  await clickEl(".pane-b .row", { dx: 120, cdp: process.platform === "linux" }); // line 1
   check(
     "clicking elsewhere clears the outline and the count",
     await waitFor(
-      `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`,
+      `window.__clickAwayLine === '1' && document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`,
     ),
-    await stats(),
+    `pointer reached row ${(await js(`window.__clickAwayLine`)) ?? "none"}; ${await stats()}`,
   );
   // Back to the first difference, on the right, for the steps below.
   await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`);
