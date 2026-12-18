@@ -239,9 +239,31 @@ async function f7Until(stateExpr, tries = 3) {
 }
 const f7Witness = () =>
   js(`window.__e2eKeys ? window.__e2eKeys.filter((k) => k === 'F7').length : -1`);
-async function clickEl(selector, { dx, index = 0, count = 1, cdp = false } = {}) {
+async function clickEl(
+  selector,
+  { dx, index = 0, count = 1, cdp = false, traceFirstDiffClick = false } = {},
+) {
   const p = await js(
-    `(() => { const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}]; if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: Math.round(${dx === undefined ? "r.left + r.width / 2" : `r.left + ${dx}`}), y: Math.round(r.top + r.height / 2) }; })()`,
+    `(() => {
+      const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
+      if (!el) return null;
+      el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const point = { x: Math.round(${dx === undefined ? "r.left + r.width / 2" : `r.left + ${dx}`}), y: Math.round(r.top + r.height / 2) };
+      if (${traceFirstDiffClick}) {
+        const trace = window.__firstDiffClickTrace;
+        trace.before = {
+          point,
+          bounds: {left: r.left, top: r.top, width: r.width, height: r.height},
+          intended: trace.describe(el),
+          hit: trace.describe(document.elementFromPoint(point.x, point.y)),
+          active: trace.describe(document.activeElement),
+          focused: document.hasFocus(),
+          visibility: document.visibilityState,
+        };
+      }
+      return point;
+    })()`,
   );
   if (!p) throw new Error(`nothing matches ${selector}`);
   if (cdp) {
@@ -372,22 +394,60 @@ async function run() {
       s1.includes("1 deleted"),
     s1,
   );
-  const clickDiffRow = async (side, line) => {
-    await js(`window.__lastDiffClick = null; document.addEventListener('pointerdown', (e) => {
-      const row = e.target.closest('.pane .row');
-      const pane = row?.closest('.pane');
-      if (pane) window.__lastDiffClick = (pane.classList.contains('pane-a') ? 'a:' : 'b:') + row.querySelector('.ln')?.textContent;
-    }, {capture: true, once: true});`);
+  const clickDiffRow = async (side, line, traceFirstDiffClick = false) => {
+    await js(`window.__lastDiffClick = null;
+      if (${traceFirstDiffClick}) {
+        window.__firstDiffClickTrace = {
+          before: null,
+          pointerdown: null,
+          describe(el) {
+            if (!el) return null;
+            const row = el.closest?.('.pane .row');
+            const pane = el.closest?.('.pane');
+            const line = row?.querySelector('.ln')?.textContent?.trim();
+            return {
+              tag: el.tagName ?? null,
+              pane: pane?.classList.contains('pane-a') ? 'a' : pane?.classList.contains('pane-b') ? 'b' : null,
+              line: /^\\d+$/.test(line ?? '') ? Number(line) : null,
+            };
+          },
+        };
+      }
+      document.addEventListener('pointerdown', (e) => {
+        const row = e.target.closest('.pane .row');
+        const pane = row?.closest('.pane');
+        if (pane) window.__lastDiffClick = (pane.classList.contains('pane-a') ? 'a:' : 'b:') + row.querySelector('.ln')?.textContent;
+        if (${traceFirstDiffClick}) {
+          const trace = window.__firstDiffClickTrace;
+          trace.pointerdown = {
+            target: trace.describe(e.target),
+            active: trace.describe(document.activeElement),
+            x: e.clientX,
+            y: e.clientY,
+            trusted: e.isTrusted,
+          };
+        }
+      }, {capture: true, once: true});`);
     await clickEl(`.pane-${side} .row`, {
       dx: 120,
       index: line - 1,
       cdp: process.platform === "linux",
+      traceFirstDiffClick,
     });
     return waitFor(`window.__lastDiffClick === ${JSON.stringify(`${side}:${line}`)}`);
   };
   const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`;
   const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`;
-  check("the click sets up the left pane", await clickDiffRow("a", 1));
+  const firstLeftClick = await clickDiffRow("a", 1, true);
+  // Print only on failure, and only event/geometry data (not file text or paths).
+  const firstLeftClickDetail = firstLeftClick
+    ? ""
+    : await js(`(() => {
+      const trace = window.__firstDiffClickTrace;
+      const witness = /^[ab]:\\d+$/.test(window.__lastDiffClick ?? '') ? window.__lastDiffClick : null;
+      return JSON.stringify({before: trace?.before, pointerdown: trace?.pointerdown, witness});
+    })()`);
+  check("the click sets up the left pane", firstLeftClick, firstLeftClickDetail);
   check(
     "F7 goes to the first difference",
     await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`),
