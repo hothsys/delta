@@ -556,19 +556,31 @@ describe("reading and writing files", () => {
     writeFileSync(p, "opened\n");
     const read = await readTextFile(p);
     if (!read.ok) throw new Error("read failed");
+    let published: ReturnType<typeof statSync> | undefined;
     const result = await writeTextFile(
       { path: p, text: "aaaa\n", encoding: "utf8", expected: read.file.version },
       {
         // Same length, in place, mtime restored to the published file's: identity,
         // size, and mtime all match the staged version, so only the fingerprint
-        // check after publish can refuse the token.
+        // check after publish can refuse the token. Times go back as numeric
+        // seconds, not Dates: a Date round-trip truncates mtimeMs to whole
+        // milliseconds, and the metadata check alone would then explain the
+        // conflict this test exists to attribute to the fingerprint.
         afterPublish: () => {
-          const published = statSync(p);
+          published = statSync(p);
           writeFileSync(p, "bbbb\n");
-          utimesSync(p, published.atime, published.mtime);
+          utimesSync(p, published.atimeMs / 1000, published.mtimeMs / 1000);
         },
       },
     );
+    if (!published) throw new Error("afterPublish did not run");
+    // The exact metadata the token compares survived the edit, so the refusal
+    // below can only come from the fingerprint.
+    const raced = statSync(p);
+    expect(raced.dev).toBe(published.dev);
+    expect(raced.ino).toBe(published.ino);
+    expect(raced.size).toBe(published.size);
+    expect(raced.mtimeMs).toBe(published.mtimeMs);
     expect(result).toMatchObject({ ok: false, conflict: true, name: "raced.txt" });
     expect(readFileSync(p, "utf8")).toBe("bbbb\n");
     // No token was issued for the intervening bytes: the pre-save token still
