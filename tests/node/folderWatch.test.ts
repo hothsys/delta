@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { compareEntries, copyEntry } from "../../src/node/folders";
+import { compareEntries, compareFolders, copyEntry } from "../../src/node/folders";
 import {
   type FolderChangeSubscriber,
   folderWatchCount,
@@ -42,6 +42,42 @@ const until = async (test: () => boolean, ms = 5000) => {
   const t0 = Date.now();
   while (!test() && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
   return test();
+};
+
+// Follow the two update paths used by the folder comparison: re-compare a named entry,
+// or rescan the roots when the watcher cannot supply paths. Do neither without a new batch.
+const waitForCreatedFile = async (
+  batches: FolderChange[],
+  seen: number,
+  left: string,
+  right: string,
+  name: string,
+  ms = 5000,
+) => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const end = batches.length;
+    for (const change of batches.slice(seen, end)) {
+      if ("paths" in change && change.paths.includes(name)) {
+        const result = await compareEntries(left, right, [name], "contents");
+        if (result.ok && result.updates.some((entry) => entry.node?.status === "right-only")) {
+          return true;
+        }
+      } else if ("overflow" in change) {
+        const result = await compareFolders(left, right, "contents");
+        if (
+          result.ok &&
+          result.root.children?.some((n) => n.name === name && n.status === "right-only")
+        ) {
+          return true;
+        }
+      }
+    }
+    seen = end;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await new Promise((done) => setTimeout(done, Math.min(50, remaining)));
+  }
 };
 
 const opened: FolderChangeSubscriber[] = [];
@@ -176,12 +212,67 @@ describe("watchFolders", () => {
     expect(await until(() => sub.batches.some((b) => "overflow" in b))).toBe(true);
     const seen = sub.batches.length;
     writeFileSync(join(right, "later.txt"), "edited in the new folder");
-    expect(
-      await until(() =>
-        sub.batches.slice(seen).some((b) => "paths" in b && b.paths.includes("later.txt")),
-      ),
-    ).toBe(true);
+    const updated = await waitForCreatedFile(sub.batches, seen, left, right, "later.txt");
+    expect(updated, `Batches after the new file: ${JSON.stringify(sub.batches.slice(seen))}`).toBe(
+      true,
+    );
   }, 15000);
+
+  it.each<{
+    label: string;
+    batches: FolderChange[];
+    file: boolean;
+    seen: number;
+    updated: boolean;
+  }>([
+    {
+      label: "named entry",
+      batches: [{ paths: ["later.txt"] }],
+      file: true,
+      seen: 0,
+      updated: true,
+    },
+    {
+      label: "post-write rescan",
+      batches: [{ overflow: true }],
+      file: true,
+      seen: 0,
+      updated: true,
+    },
+    {
+      label: "only the initial rescan",
+      batches: [{ overflow: true }],
+      file: true,
+      seen: 1,
+      updated: false,
+    },
+    {
+      label: "unrelated path",
+      batches: [{ paths: ["a.txt"] }],
+      file: true,
+      seen: 0,
+      updated: false,
+    },
+    { label: "no watcher notification", batches: [], file: true, seen: 0, updated: false },
+    {
+      label: "rescan missing the file",
+      batches: [{ overflow: true }],
+      file: false,
+      seen: 0,
+      updated: false,
+    },
+  ])(
+    "requires a watcher-driven comparison result: $label",
+    async ({ batches, file, seen, updated }) => {
+      const { left, right } = roots();
+      try {
+        if (file) writeFileSync(join(right, "later.txt"), "edited in the new folder");
+        expect(await waitForCreatedFile(batches, seen, left, right, "later.txt", 0)).toBe(updated);
+      } finally {
+        rmSync(join(left, ".."), { recursive: true, force: true });
+      }
+    },
+  );
 
   // Moving a compared folder aside (rename, not delete) is reported differently per system:
   // Linux sends one nameless event and the old watch then goes silent.
