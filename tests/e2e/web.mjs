@@ -8,11 +8,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  closeSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   utimesSync,
@@ -103,15 +107,24 @@ let passes = 0;
 // Rolling buffer of the renderer console, printed when a check fails: silent flakes
 // are the ones that eat the most time (delta#91).
 const consoleLines = [];
+const evidenceDir = process.env.DELTA_E2E_EVIDENCE_DIR;
+let currentSection = "startup";
+let lastCheck = null;
+let firstFailure;
 const check = (name, ok, detail = "") => {
   ok ? passes++ : failures++;
+  if (!ok) retainFailureEvidence(name);
+  lastCheck = { name, passed: !!ok };
   console.log(`${ok ? "  ✓" : "  ✗"} ${name}${!ok && detail ? `  (${detail})` : ""}`);
   if (!ok && consoleLines.length) {
     console.log("    renderer console, most recent lines:");
     for (const l of consoleLines.slice(-15)) console.log(`    ${l}`);
   }
 };
-const section = (name) => console.log(`\n${name}`);
+const section = (name) => {
+  currentSection = name;
+  console.log(`\n${name}`);
+};
 
 // ---- Server ------------------------------------------------------------------------------
 
@@ -1460,6 +1473,119 @@ async function run() {
   check("no errors in the page console", errors.length === 0, errors.join(" / "));
 }
 
+// ---- Failure evidence --------------------------------------------------------------------
+
+// Artifacts contain no raw log text, URLs, paths, or fixture file contents in JSON.
+// Keep recent *kinds* of diagnostic messages; existing console output is unchanged.
+function diagnosticKind(message) {
+  if (/failed to (?:load|fetch)|net::err_/i.test(message)) return "load-failed";
+  if (/uncaught|(?:type|reference|syntax)error/i.test(message)) return "javascript-error";
+  if (/timed? ?out|timeout/i.test(message)) return "timeout";
+  if (/connection|econn|eaddrinuse/i.test(message)) return "connection";
+  return "other";
+}
+
+function logTail(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(size, 8192));
+    const count = readSync(fd, buf, 0, buf.length, size - buf.length);
+    return buf.toString("utf8", 0, count).split("\n").filter(Boolean).slice(-12);
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* Best effort evidence only. */
+      }
+    }
+  }
+}
+
+async function captureFailureView(sectionName) {
+  if (!win || win.isDestroyed() || !firstUrl) return {};
+  if (new URL(win.webContents.getURL()).origin !== new URL(firstUrl).origin) return {};
+  const probe = `(() => {
+    const view = document.querySelector('.diff-view');
+    const panes = [...(view?.querySelectorAll('.pane') ?? [])];
+    const state = {
+      view: document.querySelector('.file-browser') ? 'file-browser' : view ? 'file-diff'
+        : document.querySelector('.frow') ? 'folder-diff' : 'other',
+      focused: document.hasFocus(), visibility: document.visibilityState,
+      paneRows: panes.map(p => p.querySelectorAll('.row').length),
+    };
+    // Only capture the two original synthetic fixture panes, never the browser,
+    // path headers, window chrome, or any other comparison.
+    const expected = ${JSON.stringify([join(F, "left.txt"), join(F, "right.txt")])};
+    const titles = [...(view?.querySelectorAll('.pane-title') ?? [])].map(e => e.title);
+    if (${JSON.stringify(sectionName)} !== 'Comparing files through the in-app file browser'
+      || titles.length !== 2 || !titles.every((t, i) => t === expected[i]) || panes.length !== 2
+      || document.querySelector('.file-browser, .confirm-dialog, .context-menu, [role="dialog"]'))
+      return { state };
+    const [a, b] = panes.map(p => p.getBoundingClientRect());
+    const x = Math.max(0, Math.ceil(Math.min(a.left, b.left)));
+    const y = Math.max(0, Math.ceil(Math.min(a.top, b.top)));
+    const width = Math.floor(Math.min(innerWidth, Math.max(a.right, b.right))) - x;
+    const height = Math.min(420, Math.floor(Math.min(innerHeight, a.bottom, b.bottom)) - y);
+    return { state, clip: width > 0 && height > 0 ? { x, y, width, height } : null };
+  })()`;
+  const { state, clip } = await js(probe);
+  if (!clip) return { state };
+  const image = await win.webContents.capturePage(clip);
+  const after = await js(probe);
+  if (currentSection !== sectionName || JSON.stringify(clip) !== JSON.stringify(after.clip)) {
+    return { state };
+  }
+  return { state, screenshot: image.isEmpty() ? undefined : image.toPNG() };
+}
+
+function retainFailureEvidence(checkpoint) {
+  if (!evidenceDir || firstFailure) return;
+  firstFailure = {
+    checkpoint,
+    section: currentSection,
+    lastCheck,
+    passes,
+    failures,
+    renderer: consoleLines.slice(-12).map((line) => ({
+      level: /^\[(error|warning|info|debug)\]/.exec(line)?.[1] ?? "other",
+      kind: diagnosticKind(line),
+    })),
+    server: [join(T, "server.log"), join(LOGS, "web.log")].flatMap((path) =>
+      logTail(path).map(diagnosticKind),
+    ),
+    view: captureFailureView(currentSection).catch(() => ({})),
+  };
+}
+
+async function writeFailureEvidence() {
+  if (!firstFailure) return;
+  const { view, ...failure } = firstFailure;
+  let timer;
+  try {
+    const { state, screenshot } = await Promise.race([
+      view,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({}), 1000);
+      }),
+    ]);
+    mkdirSync(evidenceDir, { recursive: true });
+    writeFileSync(
+      join(evidenceDir, "failure.json"),
+      JSON.stringify({ ...failure, state }, null, 2),
+    );
+    if (screenshot) writeFileSync(join(evidenceDir, "fixture.png"), screenshot);
+  } catch {
+    console.warn("E2E failure evidence could not be saved");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---- Main --------------------------------------------------------------------------------
 
 (async () => {
@@ -1493,8 +1619,10 @@ async function run() {
     console.log(`\n${passes} passed, ${failures} failed`);
     code = failures ? 1 : 0;
   } catch (err) {
+    retainFailureEvidence("suite stopped");
     console.error("\nStopped:", err.stack ?? err);
   } finally {
+    await writeFailureEvidence();
     server.kill();
     rmSync(T, { recursive: true, force: true });
     app.exit(code);
