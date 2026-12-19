@@ -18,13 +18,16 @@ export interface EolCounts {
 /**
  * A file version as last read or saved: what a normal save expects to still find on disk.
  * Identity (device and inode) is part of it, not just size and mtime, so a replacement
- * that preserves size and mtime is still a different version.
+ * that preserves size and mtime is still a different version. The fingerprint is a digest
+ * of the raw bytes, so an in-place edit that preserves identity, size, and mtime is a
+ * different version too. It is a comparison input, not authorization, and is never logged.
  */
 export interface FileVersion {
   dev: number;
   ino: number;
   mtimeMs: number;
   size: number;
+  fingerprint: string;
 }
 
 export interface LoadedFile {

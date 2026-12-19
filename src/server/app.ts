@@ -72,16 +72,19 @@ const expectedVersion = (v: unknown): SaveRequest["expected"] => {
   const fields = ["dev", "ino", "mtimeMs", "size"] as const;
   if (
     typeof v !== "object" ||
-    fields.some((f) => typeof o[f] !== "number" || !Number.isFinite(o[f]))
+    fields.some((f) => typeof o[f] !== "number" || !Number.isFinite(o[f])) ||
+    typeof o.fingerprint !== "string" ||
+    !/^[0-9a-f]{64}$/.test(o.fingerprint)
   )
     throw new BadRequest(
-      '"expected" must be null or an object with numeric dev, ino, mtimeMs and size.',
+      '"expected" must be null or an object with numeric dev, ino, mtimeMs and size, and a fingerprint.',
     );
   return {
     dev: o.dev as number,
     ino: o.ino as number,
     mtimeMs: o.mtimeMs as number,
     size: o.size as number,
+    fingerprint: o.fingerprint,
   };
 };
 /** Only the separate confirmed-overwrite request carries this; anything else is refused. */

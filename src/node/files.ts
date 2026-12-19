@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { type FileHandle, link, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -45,7 +46,7 @@ export async function readTextFile(
           atPath.ino === info.ino &&
           atPath.size === info.size &&
           atPath.mtimeMs === info.mtimeMs;
-        if (!stable) continue;
+        if (!stable || !(await bytesUnchanged(handle, buf))) continue;
         const decoded = decode(buf);
         if (!decoded) {
           log.info("files", "Not a text file", { path, bytes: info.size });
@@ -75,7 +76,7 @@ export async function readTextFile(
             asciiOnly: decoded.encoding === "utf8" && isAscii(buf),
             size: info.size,
             mtimeMs: info.mtimeMs,
-            version: versionOf(info),
+            version: versionOf(info, buf),
           },
         };
       } finally {
@@ -166,31 +167,127 @@ export async function writeTextFile(
 
 /** The conflict result when the file on disk is not the version the save expected, else null. */
 async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
-  const info = await stat(req.path).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  });
   const expected = req.expected;
-  const matches =
-    expected === null
-      ? info === null
-      : info !== null && expected !== undefined && sameVersion(versionOf(info), expected);
-  if (matches) return null;
-  return conflictResult(req.path);
+  if (expected === null) {
+    const info = await stat(req.path).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    return info === null ? null : conflictResult(req.path);
+  }
+  if (expected === undefined || !validVersion(expected)) return conflictResult(req.path);
+  // The fingerprint is checked against bytes read from the opened file, tied to its
+  // identity and metadata before and after the read, so an in-place edit that preserves
+  // identity, size, and mtime still conflicts. Anything that cannot be verified fails
+  // closed as a conflict, without replacing the file.
+  try {
+    const handle = await open(req.path, "r");
+    try {
+      const before = await handle.stat();
+      const buf = await handle.readFile();
+      const info = await handle.stat();
+      const atPath = await stat(req.path).catch(() => null);
+      const verified =
+        buf.length === info.size &&
+        sameStat(before, info) &&
+        atPath !== null &&
+        atPath.dev === info.dev &&
+        atPath.ino === info.ino &&
+        atPath.size === info.size &&
+        atPath.mtimeMs === info.mtimeMs &&
+        (await bytesUnchanged(handle, buf));
+      return verified && sameVersion(versionOf(info, buf), expected)
+        ? null
+        : conflictResult(req.path);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return conflictResult(req.path);
+  }
 }
 
-/** The identity-aware version token for a stat result. */
-function versionOf(info: Stats): FileVersion {
+/** The identity-aware version token for a stat result and the bytes verified with it. */
+function versionOf(info: Stats, buf: Buffer): FileVersion {
   return {
     dev: info.dev,
     ino: info.ino,
     mtimeMs: info.mtimeMs,
     size: info.size,
+    fingerprint: createHash("sha256").update(buf).digest("hex"),
   };
 }
 
 function sameVersion(a: FileVersion, b: FileVersion): boolean {
-  return a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.size === b.size;
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.mtimeMs === b.mtimeMs &&
+    a.size === b.size &&
+    a.fingerprint === b.fingerprint
+  );
+}
+
+function validVersion(v: FileVersion): boolean {
+  return (
+    [v.dev, v.ino, v.mtimeMs, v.size].every((n) => typeof n === "number" && Number.isFinite(n)) &&
+    typeof v.fingerprint === "string" &&
+    /^[0-9a-f]{64}$/.test(v.fingerprint)
+  );
+}
+
+function sameStat(a: Stats, b: Stats): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs &&
+    a.ctimeMs === b.ctimeMs
+  );
+}
+
+/** Whether re-reading the opened file still yields exactly the captured bytes. */
+async function bytesUnchanged(handle: FileHandle, buf: Buffer): Promise<boolean> {
+  const again = Buffer.alloc(buf.length);
+  let offset = 0;
+  while (offset < buf.length) {
+    const { bytesRead } = await handle.read(again, offset, buf.length - offset, offset);
+    if (bytesRead === 0) return false;
+    offset += bytesRead;
+  }
+  return again.equals(buf);
+}
+
+/**
+ * Whether the path still holds exactly the published version: same identity and metadata,
+ * and bytes whose fingerprint matches, verified on the opened file. A same-length edit
+ * after publish that preserves metadata is caught here, so no token is issued for it.
+ */
+async function publishedAtPath(path: string, published: FileVersion): Promise<boolean> {
+  try {
+    const handle = await open(path, "r");
+    try {
+      const before = await handle.stat();
+      const buf = await handle.readFile();
+      const info = await handle.stat();
+      const atPath = await stat(path).catch(() => null);
+      return (
+        buf.length === info.size &&
+        sameStat(before, info) &&
+        atPath !== null &&
+        atPath.dev === info.dev &&
+        atPath.ino === info.ino &&
+        atPath.size === info.size &&
+        atPath.mtimeMs === info.mtimeMs &&
+        (await bytesUnchanged(handle, buf)) &&
+        sameVersion(versionOf(info, buf), published)
+      );
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 function conflictResult(path: string): SaveResult {
@@ -233,6 +330,7 @@ export async function writeFileAtomic(
     afterPublish?: () => Promise<void> | void;
   } = {},
 ): Promise<FileVersion | null> {
+  const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const existing = await lstat(path).catch(() => null);
   if (existing && (existing.isSymbolicLink() || existing.nlink > 1)) {
     await options.afterStage?.();
@@ -259,12 +357,11 @@ export async function writeFileAtomic(
     try {
       await handle.truncate(0);
       await handle.writeFile(data);
-      const published = versionOf(await handle.stat());
+      const published = versionOf(await handle.stat(), dataBuf);
       await options.afterPublish?.();
-      const atPath = await stat(path).catch(() => null);
       // In place, nothing renames the file, so the path must still hold exactly the
-      // version written.
-      return atPath !== null && sameVersion(versionOf(atPath), published) ? published : null;
+      // version written, bytes included.
+      return (await publishedAtPath(path, published)) ? published : null;
     } finally {
       await handle.close();
     }
@@ -277,7 +374,7 @@ export async function writeFileAtomic(
     try {
       await handle.sync();
       // The staged file's identity is what publish carries to the path.
-      staged = versionOf(await handle.stat());
+      staged = versionOf(await handle.stat(), dataBuf);
     } finally {
       await handle.close();
     }
@@ -299,17 +396,9 @@ export async function writeFileAtomic(
       await rename(tmp, path);
     }
     await options.afterPublish?.();
-    const atPath = await stat(path).catch(() => null);
-    if (atPath === null) return null;
-    const published = versionOf(atPath);
-    // Identity, size, and mtime tie the path to the staged file. A replacement after
-    // publish has a different identity and issues no token at all.
-    const stillPublished =
-      published.dev === staged.dev &&
-      published.ino === staged.ino &&
-      published.size === staged.size &&
-      published.mtimeMs === staged.mtimeMs;
-    return stillPublished ? published : null;
+    // Identity, size, mtime, and the byte fingerprint tie the path to the staged file.
+    // A replacement or same-length edit after publish issues no token at all.
+    return (await publishedAtPath(path, staged)) ? staged : null;
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;

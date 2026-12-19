@@ -399,6 +399,105 @@ describe("reading and writing files", () => {
     expect(readFileSync(p, "utf8")).toBe("bbbb\n");
   });
 
+  it("conflicts on a same-length in-place edit that preserves identity, size, and mtime", async () => {
+    const sub = mkdtempSync(join(dir, "inplace-"));
+    const p = join(sub, "same.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    // Edited in place, same length, mtime restored: identity, size, and mtime all still
+    // match the token, so only the byte fingerprint can tell it apart.
+    writeFileSync(p, "bbbb\n");
+    utimesSync(p, when, when);
+    expect(statSync(p).ino).toBe(read.file.version.ino);
+    expect(statSync(p).size).toBe(read.file.version.size);
+    expect(statSync(p).mtimeMs).toBe(read.file.version.mtimeMs);
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "same.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+    // With the opened bytes back in place, an unchanged save and a second save on the
+    // new token both go through.
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const saved = await writeTextFile({
+      path: p,
+      text: "mine\n",
+      encoding: "utf8",
+      expected: read.file.version,
+    });
+    expect(saved).toMatchObject({ ok: true });
+    if (!saved.ok) throw new Error("save failed");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine again\n",
+        encoding: "utf8",
+        expected: saved.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine again\n");
+  });
+
+  it("conflicts when a same-length edit lands during staging with metadata preserved", async () => {
+    const sub = mkdtempSync(join(dir, "staged-inplace-"));
+    const p = join(sub, "staged.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    const result = await writeTextFile(
+      { path: p, text: "mine\n", encoding: "utf8", expected: read.file.version },
+      {
+        afterStage: () => {
+          writeFileSync(p, "bbbb\n");
+          utimesSync(p, when, when);
+        },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "staged.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+    expect(readdirSync(sub).filter((name) => name.includes("delta-tmp"))).toEqual([]);
+  });
+
+  it("never pairs text with a stale fingerprint when bytes change mid-read", async () => {
+    const sub = mkdtempSync(join(dir, "midread-"));
+    const p = join(sub, "moving.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    let edited = false;
+    const read = await readTextFile(p, {
+      afterCapture: () => {
+        if (edited) return;
+        edited = true;
+        writeFileSync(p, "bbbb\n");
+        utimesSync(p, when, when);
+      },
+    });
+    if (!read.ok) throw new Error("read failed");
+    // The capture is retried, so the text and its token describe the same bytes and a
+    // normal save with that token goes through.
+    expect(read.file.text).toBe("bbbb\n");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine\n");
+  });
+
   it("issues no token when a linked file is replaced immediately after an in-place save", async () => {
     const sub = mkdtempSync(join(dir, "linkrace-"));
     const target = join(sub, "target.txt");
