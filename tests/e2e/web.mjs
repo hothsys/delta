@@ -164,6 +164,22 @@ async function waitFor(expr, ms = 8000) {
   }
   return false;
 }
+/** Fails at a named prerequisite. Deliberate probes still use waitFor's boolean result. */
+async function requireReady(checkpoint, expr, ms = 8000) {
+  let last = "condition not met";
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    try {
+      if (await js(expr)) return;
+      last = "condition not met";
+    } catch {
+      last = "renderer evaluation failed";
+    }
+    await sleep(50);
+  }
+  retainFailureEvidence(checkpoint, { timeoutMs: ms, lastObservation: last });
+  throw new Error(`${checkpoint}: timed out after ${ms} ms (last observation: ${last})`);
+}
 /** Polls a file on disk until its contents satisfy pred: saves land asynchronously. */
 async function waitForFile(path, pred, ms = 8000) {
   const t0 = Date.now();
@@ -219,7 +235,7 @@ async function key(keyCode, modifiers = []) {
 /** Runs a menu command by clicking the app's own menu bar, which sends the same command as the shortcut. */
 async function menu(title, item) {
   await clickText(".menubar-title", title);
-  await waitFor(`!!document.querySelector('.menubar-panel')`);
+  await requireReady("Menu panel opens", `!!document.querySelector('.menubar-panel')`);
   await clickText(".menubar-panel [role=menuitem]", item);
   await sleep(60);
 }
@@ -323,7 +339,7 @@ const fileStatus = (side) =>
   js(`document.querySelector('.file-status-${side}')?.innerText.replace(/\\s+/g, ' ').trim()`);
 async function open(url) {
   await win.loadURL(url);
-  await waitFor(`!!document.querySelector('.menubar')`);
+  await requireReady("Page menu bar loads", `!!document.querySelector('.menubar')`);
   // Under xvfb there is no window manager to focus the window, so do it here.
   if (process.platform === "linux") {
     win.show();
@@ -347,7 +363,8 @@ async function pickFile(path) {
     `document.querySelector('.fb-path').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
   );
   const name = path.split("/").pop();
-  await waitFor(
+  await requireReady(
+    "Requested fixture appears in the file browser",
     `[...document.querySelectorAll('.fb-row .fb-name')].some((n) => n.innerText === ${JSON.stringify(name)})`,
   );
   await js(
@@ -586,7 +603,11 @@ async function run() {
     ),
     await fileStatus("b"),
   );
-  await waitFor(`!!document.querySelector('[aria-label="Copy to right"]')`); // the re-diff makes the merge arrows live
+  // The re-diff makes the merge arrows live.
+  await requireReady(
+    "Merge arrow returns after saving",
+    `!!document.querySelector('[aria-label="Copy to right"]')`,
+  );
   await clickEl('[aria-label="Copy to right"]');
   check(
     "a merge arrow copies the change across",
@@ -831,7 +852,10 @@ async function run() {
     (await js(`document.querySelector('[aria-label="Copy to right"]')?.title`)) ===
       "Copy left line 4 to the right",
   );
-  await waitFor(`!!document.querySelector('[aria-label="Copy to right"]')`);
+  await requireReady(
+    "Final newline merge arrow is available",
+    `!!document.querySelector('[aria-label="Copy to right"]')`,
+  );
   await clickEl('[aria-label="Copy to right"]');
   check(
     "copying it across makes them identical",
@@ -1015,7 +1039,10 @@ async function run() {
     ),
   );
   await clickEl(".toolbar .prettify-button");
-  await waitFor(`!!document.querySelector('.confirm-dialog')`);
+  await requireReady(
+    "Discard dialog opens before confirming",
+    `!!document.querySelector('.confirm-dialog')`,
+  );
   await clickEl(".confirm-dialog button.primary");
   check(
     "discarding re-reads the file and prettifies it",
@@ -1090,7 +1117,7 @@ async function run() {
     ".options-menu [role=menuitemradio], .options-menu button",
     "Size and modified date",
   );
-  await waitFor(`!document.querySelector('.scan-progress')`);
+  await requireReady("Size-and-date scan completes", `!document.querySelector('.scan-progress')`);
   await sleep(300);
   check(
     "size-and-date mode treats it as the same",
@@ -1099,7 +1126,10 @@ async function run() {
   );
   await clickEl(".toolbar .options-button");
   await clickText(".options-menu [role=menuitemradio], .options-menu button", "Contents");
-  await waitFor(`!document.querySelector('.scan-progress')`);
+  await requireReady(
+    "Contents scan completes before copying",
+    `!document.querySelector('.scan-progress')`,
+  );
   await sleep(300);
   await clickEl('[aria-label="Copy left-only.txt to the right"]');
   await sleep(600);
@@ -1376,10 +1406,13 @@ async function run() {
 
   section("Recent comparisons");
   await open(launch(GONE, R).url);
-  await waitFor(`document.querySelectorAll('.frow').length > 0`);
+  await requireReady(
+    "Recent fixture comparison shows folder rows",
+    `document.querySelectorAll('.frow').length > 0`,
+  );
   rmSync(GONE, { recursive: true });
   await open(`http://127.0.0.1:${PORT}/`);
-  await waitFor(`!!document.querySelector('.recents')`);
+  await requireReady("Recent comparisons load", `!!document.querySelector('.recents')`);
   const recents = await js(
     `[...document.querySelectorAll('.recents li, .recents .recent')].map((e) => e.innerText.replace(/\\s+/g, ' '))`,
   );
@@ -1446,7 +1479,8 @@ async function run() {
   await clickText(".menubar-title", "Help");
   check("and shows a check mark", (await checkedNow()) === "true");
   await clickText(".menubar-title", "Help"); // closes it
-  await waitFor(
+  await requireReady(
+    "Recent comparisons are visible after closing Help",
     `!!document.querySelector('.recents') && !document.querySelector('.menubar-panel')`,
   );
   await sleep(1500);
@@ -1472,7 +1506,10 @@ async function run() {
   );
   await clickText(".menubar-title", "Help");
   await clickText(".menubar-panel [role=menuitem]", "Copy Diagnostic Info");
-  await waitFor(`document.querySelector('.notice')?.innerText.includes('Diagnostic info copied')`);
+  await requireReady(
+    "Diagnostic copy completes",
+    `document.querySelector('.notice')?.innerText.includes('Diagnostic info copied')`,
+  );
   const copied = (await js("window.copied")) ?? "";
   check(
     "Copy Diagnostic Info copies versions and recent entries",
@@ -1555,10 +1592,11 @@ async function captureFailureView(sectionName) {
   return { state, screenshot: image.isEmpty() ? undefined : image.toPNG() };
 }
 
-function retainFailureEvidence(checkpoint) {
+function retainFailureEvidence(checkpoint, prerequisite) {
   if (!evidenceDir || firstFailure) return;
   firstFailure = {
     checkpoint,
+    prerequisite,
     section: currentSection,
     lastCheck,
     passes,
