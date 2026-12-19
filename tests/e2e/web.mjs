@@ -451,14 +451,26 @@ async function run() {
   };
   const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`;
   const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`;
-  const firstLeftClick = await clickDiffRow("a", 1, true);
+  // This browser-side observer marks the input pipeline, not DOM delivery.
+  // Scope it to the first Linux CDP click and its existing witness window.
+  let mouseDownObserved = process.platform === "linux" ? 0 : null;
+  const observeInput = (_event, input) => {
+    if (input.type === "mouseDown") mouseDownObserved++;
+  };
+  let firstLeftClick;
+  if (mouseDownObserved !== null) win.webContents.on("input-event", observeInput);
+  try {
+    firstLeftClick = await clickDiffRow("a", 1, true);
+  } finally {
+    if (mouseDownObserved !== null) win.webContents.removeListener("input-event", observeInput);
+  }
   // Print only on failure, and only event/geometry data (not file text or paths).
   const firstLeftClickDetail = firstLeftClick
     ? ""
     : await js(`(() => {
       const trace = window.__firstDiffClickTrace;
       const witness = /^[ab]:\\d+$/.test(window.__lastDiffClick ?? '') ? window.__lastDiffClick : null;
-      return JSON.stringify({before: trace?.before, pointerdown: trace?.pointerdown, witness});
+      return JSON.stringify({before: trace?.before, mouseDownObserved: ${mouseDownObserved}, pointerdown: trace?.pointerdown, witness});
     })()`);
   check("the click sets up the left pane", firstLeftClick, firstLeftClickDetail);
   check(
