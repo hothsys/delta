@@ -48,7 +48,28 @@ jobs:
       # masks the next flake the same way.
       - name: Run the e2e suite (one retry, temporary)
         run: |
-          xvfb-run -a npm run test:e2e -- --no-sandbox || {
-            echo "::warning::e2e failed; one retry (temporary stopgap, delta#91)"
-            xvfb-run -a npm run test:e2e -- --no-sandbox
+          evidence="$RUNNER_TEMP/delta-e2e-evidence"
+          run_attempt() {
+            local attempt="$1" code=0
+            DELTA_E2E_EVIDENCE_DIR="$evidence/$attempt" xvfb-run -a npm run test:e2e -- --no-sandbox || code=$?
+            printf 'E2E %s attempt exit code: %s\n' "$attempt" "$code"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              printf -- '- E2E %s attempt exit code: %s\n' "$attempt" "$code" >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+            return "$code"
           }
+          run_attempt first || {
+            echo "::warning::e2e failed; one retry (temporary stopgap, delta#91)"
+            run_attempt retry
+          }
+      - name: Upload E2E failure evidence
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failure-evidence
+          path: |
+            ${{ runner.temp }}/delta-e2e-evidence/*/failure.json
+            ${{ runner.temp }}/delta-e2e-evidence/*/fixture.png
+          if-no-files-found: ignore
+          retention-days: 7
