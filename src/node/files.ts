@@ -18,8 +18,13 @@ export const BINARY_SNIFF_BYTES = 8000;
 
 export async function readTextFile(
   path: string,
-  // Test seam: runs after the bytes are captured, before stability is checked.
-  hooks: { afterCapture?: () => Promise<void> | void } = {},
+  // Test seams: afterCapture runs after the bytes are captured, before stability is
+  // checked; afterByteVerify runs after the byte reread, before the final identity
+  // and path checks.
+  hooks: {
+    afterCapture?: () => Promise<void> | void;
+    afterByteVerify?: () => Promise<void> | void;
+  } = {},
 ): Promise<ReadResult> {
   const t0 = performance.now();
   try {
@@ -32,24 +37,11 @@ export async function readTextFile(
         const before = await handle.stat();
         const buf = await handle.readFile();
         await hooks.afterCapture?.();
-        const info = await handle.stat();
-        const atPath = await stat(path).catch(() => null);
-        const stable =
-          buf.length === info.size &&
-          before.dev === info.dev &&
-          before.ino === info.ino &&
-          before.size === info.size &&
-          before.mtimeMs === info.mtimeMs &&
-          before.ctimeMs === info.ctimeMs &&
-          atPath !== null &&
-          atPath.dev === info.dev &&
-          atPath.ino === info.ino &&
-          atPath.size === info.size &&
-          atPath.mtimeMs === info.mtimeMs;
-        if (!stable || !(await bytesUnchanged(handle, buf))) continue;
+        const version = await verifiedVersion(handle, path, buf, before, hooks.afterByteVerify);
+        if (!version) continue;
         const decoded = decode(buf);
         if (!decoded) {
-          log.info("files", "Not a text file", { path, bytes: info.size });
+          log.info("files", "Not a text file", { path, bytes: version.size });
           return {
             ok: false,
             path,
@@ -59,7 +51,7 @@ export async function readTextFile(
         }
         log.debug("files", "Read", {
           path,
-          bytes: info.size,
+          bytes: version.size,
           encoding: decoded.encoding,
           ms: Math.round(performance.now() - t0),
         });
@@ -74,9 +66,9 @@ export async function readTextFile(
             eol: dominantEol(eolCounts),
             eolCounts,
             asciiOnly: decoded.encoding === "utf8" && isAscii(buf),
-            size: info.size,
-            mtimeMs: info.mtimeMs,
-            version: versionOf(info, buf),
+            size: version.size,
+            mtimeMs: version.mtimeMs,
+            version,
           },
         };
       } finally {
@@ -95,10 +87,12 @@ export async function readTextFile(
 export async function writeTextFile(
   req: SaveRequest,
   // Test seams: afterStage runs after staging, before the final version check;
-  // afterPublish runs once the new file is at the path, before its identity is verified.
+  // afterPublish runs once the new file is at the path, before its identity is verified;
+  // afterByteVerify runs after each byte reread, before the final identity and path checks.
   hooks: {
     afterStage?: () => Promise<void> | void;
     afterPublish?: () => Promise<void> | void;
+    afterByteVerify?: () => Promise<void> | void;
   } = {},
 ): Promise<SaveResult> {
   const t0 = performance.now();
@@ -107,7 +101,7 @@ export async function writeTextFile(
     // yet is still caught. A conflict leaves the file on disk untouched.
     const guarded = !req.overwriteConfirmed && req.expected !== undefined;
     if (guarded) {
-      const conflict = await saveConflict(req);
+      const conflict = await saveConflict(req, hooks.afterByteVerify);
       if (conflict) {
         log.info("files", "Save conflict: file changed on disk", {
           path: req.path,
@@ -126,9 +120,12 @@ export async function writeTextFile(
     // offers that for replacing an existing path.
     const published = await writeFileAtomic(req.path, encode(req.text, encoding), 0o666, {
       exclusive: guarded && req.expected === null,
-      beforePublish: guarded ? async () => (await saveConflict(req)) === null : undefined,
+      beforePublish: guarded
+        ? async () => (await saveConflict(req, hooks.afterByteVerify)) === null
+        : undefined,
       afterStage: hooks.afterStage,
       afterPublish: hooks.afterPublish,
+      afterByteVerify: hooks.afterByteVerify,
     });
     if (!published) {
       // Either the final check refused to publish, or the file at the path is no longer
@@ -166,7 +163,10 @@ export async function writeTextFile(
 }
 
 /** The conflict result when the file on disk is not the version the save expected, else null. */
-async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
+async function saveConflict(
+  req: SaveRequest,
+  afterByteVerify?: () => Promise<void> | void,
+): Promise<SaveResult | null> {
   const expected = req.expected;
   if (expected === null) {
     const info = await stat(req.path).catch((err: NodeJS.ErrnoException) => {
@@ -185,20 +185,8 @@ async function saveConflict(req: SaveRequest): Promise<SaveResult | null> {
     try {
       const before = await handle.stat();
       const buf = await handle.readFile();
-      const info = await handle.stat();
-      const atPath = await stat(req.path).catch(() => null);
-      const verified =
-        buf.length === info.size &&
-        sameStat(before, info) &&
-        atPath !== null &&
-        atPath.dev === info.dev &&
-        atPath.ino === info.ino &&
-        atPath.size === info.size &&
-        atPath.mtimeMs === info.mtimeMs &&
-        (await bytesUnchanged(handle, buf));
-      return verified && sameVersion(versionOf(info, buf), expected)
-        ? null
-        : conflictResult(req.path);
+      const version = await verifiedVersion(handle, req.path, buf, before, afterByteVerify);
+      return version && sameVersion(version, expected) ? null : conflictResult(req.path);
     } finally {
       await handle.close();
     }
@@ -259,29 +247,52 @@ async function bytesUnchanged(handle: FileHandle, buf: Buffer): Promise<boolean>
 }
 
 /**
+ * The version token for the captured bytes, or null when they cannot be tied to the path.
+ * The byte reread runs first and the final handle and path checks run after it, as close
+ * to the caller's decision as possible: an open handle stays valid after the path is
+ * replaced, so checking the path before the reread would let a replacement during the
+ * reread pass on the old file's identity. This narrows the race; it does not make a
+ * later rename an atomic compare-and-swap.
+ */
+async function verifiedVersion(
+  handle: FileHandle,
+  path: string,
+  buf: Buffer,
+  before: Stats,
+  afterByteVerify?: () => Promise<void> | void,
+): Promise<FileVersion | null> {
+  if (!(await bytesUnchanged(handle, buf))) return null;
+  await afterByteVerify?.();
+  const info = await handle.stat();
+  const atPath = await stat(path).catch(() => null);
+  const verified =
+    buf.length === info.size &&
+    sameStat(before, info) &&
+    atPath !== null &&
+    atPath.dev === info.dev &&
+    atPath.ino === info.ino &&
+    atPath.size === info.size &&
+    atPath.mtimeMs === info.mtimeMs;
+  return verified ? versionOf(info, buf) : null;
+}
+
+/**
  * Whether the path still holds exactly the published version: same identity and metadata,
  * and bytes whose fingerprint matches, verified on the opened file. A same-length edit
  * after publish that preserves metadata is caught here, so no token is issued for it.
  */
-async function publishedAtPath(path: string, published: FileVersion): Promise<boolean> {
+async function publishedAtPath(
+  path: string,
+  published: FileVersion,
+  afterByteVerify?: () => Promise<void> | void,
+): Promise<boolean> {
   try {
     const handle = await open(path, "r");
     try {
       const before = await handle.stat();
       const buf = await handle.readFile();
-      const info = await handle.stat();
-      const atPath = await stat(path).catch(() => null);
-      return (
-        buf.length === info.size &&
-        sameStat(before, info) &&
-        atPath !== null &&
-        atPath.dev === info.dev &&
-        atPath.ino === info.ino &&
-        atPath.size === info.size &&
-        atPath.mtimeMs === info.mtimeMs &&
-        (await bytesUnchanged(handle, buf)) &&
-        sameVersion(versionOf(info, buf), published)
-      );
+      const version = await verifiedVersion(handle, path, buf, before, afterByteVerify);
+      return version !== null && sameVersion(version, published);
     } finally {
       await handle.close();
     }
@@ -328,6 +339,8 @@ export async function writeFileAtomic(
     afterStage?: () => Promise<void> | void;
     /** Test seam: runs after publish, before the published identity is verified. */
     afterPublish?: () => Promise<void> | void;
+    /** Test seam: runs after the byte reread, before the final identity and path checks. */
+    afterByteVerify?: () => Promise<void> | void;
   } = {},
 ): Promise<FileVersion | null> {
   const dataBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
@@ -361,7 +374,7 @@ export async function writeFileAtomic(
       await options.afterPublish?.();
       // In place, nothing renames the file, so the path must still hold exactly the
       // version written, bytes included.
-      return (await publishedAtPath(path, published)) ? published : null;
+      return (await publishedAtPath(path, published, options.afterByteVerify)) ? published : null;
     } finally {
       await handle.close();
     }
@@ -398,7 +411,7 @@ export async function writeFileAtomic(
     await options.afterPublish?.();
     // Identity, size, mtime, and the byte fingerprint tie the path to the staged file.
     // A replacement or same-length edit after publish issues no token at all.
-    return (await publishedAtPath(path, staged)) ? staged : null;
+    return (await publishedAtPath(path, staged, options.afterByteVerify)) ? staged : null;
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
