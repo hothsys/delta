@@ -335,7 +335,7 @@ export async function writeFileAtomic(
     exclusive?: boolean;
     /** Last check before publishing; returning false aborts, cleans up, and returns null. */
     beforePublish?: () => Promise<boolean>;
-    /** Test seam: runs after staging and syncing, before `beforePublish`. */
+    /** Test seam: runs after staging and syncing, before the staged version is captured and before `beforePublish`. */
     afterStage?: () => Promise<void> | void;
     /** Test seam: runs after publish, before the published identity is verified. */
     afterPublish?: () => Promise<void> | void;
@@ -386,12 +386,14 @@ export async function writeFileAtomic(
     let staged: FileVersion;
     try {
       await handle.sync();
-      // The staged file's identity is what publish carries to the path.
+      await options.afterStage?.();
+      // The staged file's identity is what publish carries to the path. It is
+      // captured after the stage seam so a fixture can pin the staged metadata
+      // (for example a fixed mtime) before the token records it.
       staged = versionOf(await handle.stat(), dataBuf);
     } finally {
       await handle.close();
     }
-    await options.afterStage?.();
     if (options.beforePublish && !(await options.beforePublish())) {
       await rm(tmp, { force: true });
       return null;

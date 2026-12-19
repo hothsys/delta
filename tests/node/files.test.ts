@@ -556,24 +556,33 @@ describe("reading and writing files", () => {
     writeFileSync(p, "opened\n");
     const read = await readTextFile(p);
     if (!read.ok) throw new Error("read failed");
+    // A live fractional mtime cannot be restored exactly: a Date round-trip
+    // truncates it to whole milliseconds and numeric seconds lose precision on
+    // some filesystems, so the metadata check alone could explain the conflict
+    // this test exists to attribute to the fingerprint. Pin the staged file to
+    // a fixed whole-second time before its token is captured instead.
+    const when = new Date("2020-01-02T03:04:05.000Z");
     let published: ReturnType<typeof statSync> | undefined;
     const result = await writeTextFile(
       { path: p, text: "aaaa\n", encoding: "utf8", expected: read.file.version },
       {
-        // Same length, in place, mtime restored to the published file's: identity,
-        // size, and mtime all match the staged version, so only the fingerprint
-        // check after publish can refuse the token. Times go back as numeric
-        // seconds, not Dates: a Date round-trip truncates mtimeMs to whole
-        // milliseconds, and the metadata check alone would then explain the
-        // conflict this test exists to attribute to the fingerprint.
+        afterStage: () => {
+          const staged = readdirSync(sub).find((name) => name.includes("delta-tmp"));
+          if (!staged) throw new Error("staged file not found");
+          utimesSync(join(sub, staged), when, when);
+        },
+        // Same length, in place, mtime restored to the staged file's fixed
+        // time: identity, size, and mtime all match the staged version, so
+        // only the fingerprint check after publish can refuse the token.
         afterPublish: () => {
           published = statSync(p);
           writeFileSync(p, "bbbb\n");
-          utimesSync(p, published.atimeMs / 1000, published.mtimeMs / 1000);
+          utimesSync(p, when, when);
         },
       },
     );
     if (!published) throw new Error("afterPublish did not run");
+    expect(published.mtimeMs).toBe(when.getTime());
     // The exact metadata the token compares survived the edit, so the refusal
     // below can only come from the fingerprint.
     const raced = statSync(p);
