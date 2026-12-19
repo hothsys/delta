@@ -399,6 +399,212 @@ describe("reading and writing files", () => {
     expect(readFileSync(p, "utf8")).toBe("bbbb\n");
   });
 
+  it("conflicts on a same-length in-place edit that preserves identity, size, and mtime", async () => {
+    const sub = mkdtempSync(join(dir, "inplace-"));
+    const p = join(sub, "same.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    // Edited in place, same length, mtime restored: identity, size, and mtime all still
+    // match the token, so only the byte fingerprint can tell it apart.
+    writeFileSync(p, "bbbb\n");
+    utimesSync(p, when, when);
+    expect(statSync(p).ino).toBe(read.file.version.ino);
+    expect(statSync(p).size).toBe(read.file.version.size);
+    expect(statSync(p).mtimeMs).toBe(read.file.version.mtimeMs);
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "same.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+    // With the opened bytes back in place, an unchanged save and a second save on the
+    // new token both go through.
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const saved = await writeTextFile({
+      path: p,
+      text: "mine\n",
+      encoding: "utf8",
+      expected: read.file.version,
+    });
+    expect(saved).toMatchObject({ ok: true });
+    if (!saved.ok) throw new Error("save failed");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine again\n",
+        encoding: "utf8",
+        expected: saved.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine again\n");
+  });
+
+  it("conflicts when a same-length edit lands during staging with metadata preserved", async () => {
+    const sub = mkdtempSync(join(dir, "staged-inplace-"));
+    const p = join(sub, "staged.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    const result = await writeTextFile(
+      { path: p, text: "mine\n", encoding: "utf8", expected: read.file.version },
+      {
+        afterStage: () => {
+          writeFileSync(p, "bbbb\n");
+          utimesSync(p, when, when);
+        },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "staged.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+    expect(readdirSync(sub).filter((name) => name.includes("delta-tmp"))).toEqual([]);
+  });
+
+  it("never pairs text with a stale fingerprint when bytes change mid-read", async () => {
+    const sub = mkdtempSync(join(dir, "midread-"));
+    const p = join(sub, "moving.txt");
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    writeFileSync(p, "aaaa\n");
+    utimesSync(p, when, when);
+    let edited = false;
+    const read = await readTextFile(p, {
+      afterCapture: () => {
+        if (edited) return;
+        edited = true;
+        writeFileSync(p, "bbbb\n");
+        utimesSync(p, when, when);
+      },
+    });
+    if (!read.ok) throw new Error("read failed");
+    // The capture is retried, so the text and its token describe the same bytes and a
+    // normal save with that token goes through.
+    expect(read.file.text).toBe("bbbb\n");
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine\n");
+  });
+
+  it("never pairs text with a stale token when the path is replaced during byte verification", async () => {
+    const sub = mkdtempSync(join(dir, "verify-swap-"));
+    const p = join(sub, "swap.txt");
+    writeFileSync(p, "old\n");
+    let swapped = false;
+    const read = await readTextFile(p, {
+      // The replacement lands after the byte reread, while the opened handle still
+      // points at the old file: only a final path check after the reread sees it.
+      afterByteVerify: () => {
+        if (swapped) return;
+        swapped = true;
+        writeFileSync(join(sub, "incoming.txt"), "newer and longer\n");
+        renameSync(join(sub, "incoming.txt"), p);
+      },
+    });
+    if (!read.ok) throw new Error("read failed");
+    expect(read.file.text).toBe("newer and longer\n");
+    expect(read.file.version.ino).toBe(statSync(p).ino);
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(readFileSync(p, "utf8")).toBe("mine\n");
+  });
+
+  it("conflicts when the path is replaced during save byte verification", async () => {
+    const sub = mkdtempSync(join(dir, "verify-save-swap-"));
+    const p = join(sub, "swap.txt");
+    writeFileSync(p, "opened\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    let swapped = false;
+    const result = await writeTextFile(
+      { path: p, text: "mine\n", encoding: "utf8", expected: read.file.version },
+      {
+        afterByteVerify: () => {
+          if (swapped) return;
+          swapped = true;
+          writeFileSync(join(sub, "incoming.txt"), "other editor\n");
+          renameSync(join(sub, "incoming.txt"), p);
+        },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "swap.txt" });
+    expect(readFileSync(p, "utf8")).toBe("other editor\n");
+    expect(readdirSync(sub).filter((name) => name.includes("delta-tmp"))).toEqual([]);
+  });
+
+  it("issues no token when a same-metadata edit lands after publish", async () => {
+    const sub = mkdtempSync(join(dir, "publish-inplace-"));
+    const p = join(sub, "raced.txt");
+    writeFileSync(p, "opened\n");
+    const read = await readTextFile(p);
+    if (!read.ok) throw new Error("read failed");
+    // A live fractional mtime cannot be restored exactly: a Date round-trip
+    // truncates it to whole milliseconds and numeric seconds lose precision on
+    // some filesystems, so the metadata check alone could explain the conflict
+    // this test exists to attribute to the fingerprint. Pin the staged file to
+    // a fixed whole-second time before its token is captured instead.
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    let published: ReturnType<typeof statSync> | undefined;
+    const result = await writeTextFile(
+      { path: p, text: "aaaa\n", encoding: "utf8", expected: read.file.version },
+      {
+        afterStage: () => {
+          const staged = readdirSync(sub).find((name) => name.includes("delta-tmp"));
+          if (!staged) throw new Error("staged file not found");
+          utimesSync(join(sub, staged), when, when);
+        },
+        // Same length, in place, mtime restored to the staged file's fixed
+        // time: identity, size, and mtime all match the staged version, so
+        // only the fingerprint check after publish can refuse the token.
+        afterPublish: () => {
+          published = statSync(p);
+          writeFileSync(p, "bbbb\n");
+          utimesSync(p, when, when);
+        },
+      },
+    );
+    if (!published) throw new Error("afterPublish did not run");
+    expect(published.mtimeMs).toBe(when.getTime());
+    // The exact metadata the token compares survived the edit, so the refusal
+    // below can only come from the fingerprint.
+    const raced = statSync(p);
+    expect(raced.dev).toBe(published.dev);
+    expect(raced.ino).toBe(published.ino);
+    expect(raced.size).toBe(published.size);
+    expect(raced.mtimeMs).toBe(published.mtimeMs);
+    expect(result).toMatchObject({ ok: false, conflict: true, name: "raced.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+    // No token was issued for the intervening bytes: the pre-save token still
+    // conflicts and leaves them untouched.
+    expect(
+      await writeTextFile({
+        path: p,
+        text: "mine again\n",
+        encoding: "utf8",
+        expected: read.file.version,
+      }),
+    ).toMatchObject({ ok: false, conflict: true, name: "raced.txt" });
+    expect(readFileSync(p, "utf8")).toBe("bbbb\n");
+  });
+
   it("issues no token when a linked file is replaced immediately after an in-place save", async () => {
     const sub = mkdtempSync(join(dir, "linkrace-"));
     const target = join(sub, "target.txt");
