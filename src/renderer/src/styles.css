@@ -106,44 +106,100 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-/* The file comparison's toolbar: two equal sides, so the difference arrows sit in the middle. */
-.toolbar-side {
+/* The file comparison's toolbar: labeled navigation groups on one controls row when they
+   fit, wrapping whole groups (never clipping arrows or hiding utility icons) when they do
+   not. Line counts stay in their own compact row below. */
+.comparison-toolbar {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 6px;
+  container-type: inline-size;
+}
+
+.toolbar-controls {
   display: flex;
-  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.toolbar-primary,
+.toolbar-utilities {
+  display: flex;
   align-items: center;
   gap: 10px;
-  min-width: max-content;
 }
 
-/* The middle stays centered whatever the sides hold: equal flexible tracks that content
-   cannot stretch. (Plain flex with min-width: max-content lets a wider side push the middle
-   off-center, as on Linux's wider fallback fonts.) */
-.toolbar-centered {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-}
-.toolbar-centered .toolbar-side {
+.toolbar-primary {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-.toolbar-end {
-  justify-content: flex-end;
+.toolbar-utilities {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
-.diff-nav {
+.toolbar-group {
   display: flex;
-  gap: 4px;
-  /* A fieldset carries browser default border, margin and padding; the toolbar lays it out. */
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-
-.find-nav {
-  display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.toolbar-group-label {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.diff-nav,
+.find-nav {
+  /* A fieldset carries browser default margin; the toolbar lays it out. */
+  margin: 0;
+  min-width: 0;
+}
+
+.diff-count {
+  min-width: 24px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.toolbar-break {
+  display: none;
+}
+
+/* Narrower windows: primary controls and the utility icons stay on the first row, then
+   Differences and Find wrap together intact instead of splitting either arrow pair. */
+@container (max-width: 1180px) {
+  .toolbar-primary {
+    order: 1;
+  }
+
+  .toolbar-utilities {
+    order: 2;
+  }
+
+  .toolbar-break {
+    display: block;
+    order: 3;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .diff-nav {
+    order: 4;
+  }
+
+  .find-nav {
+    order: 5;
+  }
 }
 
 .find-input {
@@ -162,7 +218,7 @@ body {
 }
 
 .find-count {
-  min-width: 52px;
+  min-width: 86px;
   text-align: center;
   color: var(--muted);
   white-space: nowrap;
@@ -215,13 +271,12 @@ body {
 
 .stats {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   align-items: baseline;
   color: var(--muted);
-}
-
-.stats strong {
-  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.25;
 }
 
 .stat.del {

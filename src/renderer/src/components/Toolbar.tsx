@@ -59,159 +59,171 @@ export function Toolbar(props: ToolbarProps) {
   const noDifferences = !stats || stats.changeBlocks === 0;
   // Pressing an arrow keeps the editor's focus and caret, so F7 and typing carry on from there.
   const keepFocus = (e: MouseEvent) => e.preventDefault();
+  const differenceCount = !stats
+    ? ""
+    : stats.changeBlocks === 0
+      ? (props.identicalNote ?? "Identical")
+      : props.position
+        ? `${props.position.index} of ${stats.changeBlocks}`
+        : `${stats.changeBlocks}`;
+
   return (
-    <div className="toolbar toolbar-centered">
-      <div className="toolbar-side">
-        <HomeButton onClick={props.onHome} />
-        {props.onBackToFolders && (
+    <div className="toolbar comparison-toolbar">
+      <div className="toolbar-controls">
+        <div className="toolbar-primary">
+          <HomeButton onClick={props.onHome} />
+          {props.onBackToFolders && (
+            <button
+              type="button"
+              onClick={props.onBackToFolders}
+              title="Back to the folder comparison"
+            >
+              ← Folders
+            </button>
+          )}
+          <span className="toolbar-sep" />
+          <CompareOptions
+            whitespace={props.whitespace}
+            onWhitespaceChange={props.onWhitespaceChange}
+            ignoreCase={props.ignoreCase}
+            onIgnoreCaseChange={props.onIgnoreCaseChange}
+            ignoreComments={props.ignoreComments}
+            onIgnoreCommentsChange={props.onIgnoreCommentsChange}
+            commentsAvailable={props.commentsAvailable}
+          />
           <button
             type="button"
-            onClick={props.onBackToFolders}
-            title="Back to the folder comparison"
+            className={`prettify-button${props.prettify.on ? " on" : ""}`}
+            aria-pressed={props.prettify.on}
+            onClick={props.prettify.onToggle}
+            disabled={!!props.prettify.unavailable}
+            title={
+              props.prettify.unavailable ??
+              (props.prettify.on
+                ? "Turn off Prettify and edit the files again"
+                : "Format both files one statement, rule or element per line, for a readable comparison (read-only)")
+            }
           >
-            ← Folders
+            {"{ }"} Prettify
           </button>
-        )}
-        <span className="toolbar-sep" />
-        <CompareOptions
-          whitespace={props.whitespace}
-          onWhitespaceChange={props.onWhitespaceChange}
-          ignoreCase={props.ignoreCase}
-          onIgnoreCaseChange={props.onIgnoreCaseChange}
-          ignoreComments={props.ignoreComments}
-          onIgnoreCommentsChange={props.onIgnoreCommentsChange}
-          commentsAvailable={props.commentsAvailable}
-        />
-        <button
-          type="button"
-          className={`prettify-button${props.prettify.on ? " on" : ""}`}
-          aria-pressed={props.prettify.on}
-          onClick={props.prettify.onToggle}
-          disabled={!!props.prettify.unavailable}
-          title={
-            props.prettify.unavailable ??
-            (props.prettify.on
-              ? "Turn off Prettify and edit the files again"
-              : "Format both files one statement, rule or element per line, for a readable comparison (read-only)")
-          }
-        >
-          {"{ }"} Prettify
-        </button>
+        </div>
+
+        <fieldset className="toolbar-group diff-nav" aria-label="Differences">
+          <span className="toolbar-group-label">Differences</span>
+          <strong className="diff-count" aria-live="polite">
+            {differenceCount}
+          </strong>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            onClick={() => props.onDifference(-1)}
+            disabled={noDifferences}
+            title="Previous difference (Shift+F7)"
+            aria-label="Previous difference"
+          >
+            <ArrowUpIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            onClick={() => props.onDifference(1)}
+            disabled={noDifferences}
+            title="Next difference (F7)"
+            aria-label="Next difference"
+          >
+            <ArrowDownIcon />
+          </button>
+        </fieldset>
+
+        <fieldset className="toolbar-group find-nav" aria-label="Find">
+          <span className="toolbar-group-label">Find</span>
+          <input
+            type="text"
+            className="find-input"
+            ref={props.find.inputRef}
+            value={props.find.query}
+            onChange={(e) => props.find.onQueryChange(e.target.value)}
+            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              props.find.onFind(e.shiftKey ? -1 : 1);
+            }}
+            disabled={props.find.disabled}
+            placeholder="Find"
+            aria-label="Find in diff"
+            title={
+              props.find.disabledReason ??
+              "Find in the open diff (Enter for the next match, Shift+Enter for the previous)"
+            }
+          />
+          <span className="find-count" aria-live="polite">
+            {props.find.position
+              ? `Match ${props.find.position.index} of ${props.find.position.total}`
+              : props.find.query
+                ? "No matches"
+                : ""}
+          </span>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            onClick={() => props.find.onFind(-1)}
+            disabled={props.find.disabled || !props.find.position}
+            title="Previous match (Shift+Enter)"
+            aria-label="Previous match"
+          >
+            <ArrowUpIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onMouseDown={keepFocus}
+            onClick={() => props.find.onFind(1)}
+            disabled={props.find.disabled || !props.find.position}
+            title="Next match (Enter)"
+            aria-label="Next match"
+          >
+            <ArrowDownIcon />
+          </button>
+        </fieldset>
+
+        <span className="toolbar-break" aria-hidden="true" />
+
+        <div className="toolbar-utilities">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={props.onRefresh}
+            disabled={!props.canRefresh}
+            title="Refresh: reload both files from disk (F5)"
+            aria-label="Refresh"
+          >
+            <RefreshIcon />
+          </button>
+
+          <ThemeButton
+            theme={props.theme}
+            onToggle={() => props.onThemeChange(props.theme === "dark" ? "light" : "dark")}
+          />
+        </div>
       </div>
 
-      <fieldset className="diff-nav" aria-label="Differences">
-        <button
-          type="button"
-          className="icon-button"
-          onMouseDown={keepFocus}
-          onClick={() => props.onDifference(-1)}
-          disabled={noDifferences}
-          title="Previous difference (Shift+F7)"
-          aria-label="Previous difference"
-        >
-          <ArrowUpIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          onMouseDown={keepFocus}
-          onClick={() => props.onDifference(1)}
-          disabled={noDifferences}
-          title="Next difference (F7)"
-          aria-label="Next difference"
-        >
-          <ArrowDownIcon />
-        </button>
-      </fieldset>
-
-      <div className="find-nav">
-        <input
-          type="text"
-          className="find-input"
-          ref={props.find.inputRef}
-          value={props.find.query}
-          onChange={(e) => props.find.onQueryChange(e.target.value)}
-          onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            props.find.onFind(e.shiftKey ? -1 : 1);
-          }}
-          disabled={props.find.disabled}
-          placeholder="Find"
-          aria-label="Find in diff"
-          title={
-            props.find.disabledReason ??
-            "Find in the open diff (Enter for the next match, Shift+Enter for the previous)"
-          }
-        />
-        <span className="find-count" aria-live="polite">
-          {props.find.position
-            ? `${props.find.position.index} of ${props.find.position.total}`
-            : props.find.query
-              ? "No matches"
-              : ""}
-        </span>
-        <button
-          type="button"
-          className="icon-button"
-          onMouseDown={keepFocus}
-          onClick={() => props.find.onFind(-1)}
-          disabled={props.find.disabled || !props.find.position}
-          title="Previous match (Shift+Enter)"
-          aria-label="Previous match"
-        >
-          <ArrowUpIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
-          onMouseDown={keepFocus}
-          onClick={() => props.find.onFind(1)}
-          disabled={props.find.disabled || !props.find.position}
-          title="Next match (Enter)"
-          aria-label="Next match"
-        >
-          <ArrowDownIcon />
-        </button>
-      </div>
-
-      <div className="toolbar-side toolbar-end">
-        <span className="stats">
+      {(stats || props.busy) && (
+        <div className="stats">
           {stats && (
             <>
-              <strong>
-                {stats.changeBlocks === 0
-                  ? (props.identicalNote ?? "Identical")
-                  : `${props.position ? `${props.position.index} of ` : ""}${stats.changeBlocks} ${stats.changeBlocks === 1 ? "difference" : "differences"}`}
-              </strong>
               <span className="stat mod">{stats.modifiedPairs} modified</span>
               <span className="stat ins">{stats.insertedLines} inserted</span>
               <span className="stat del">{stats.deletedLines} deleted</span>
-              {stats.unimportantLines > 0 && (
-                <span className="stat minor">{stats.unimportantLines} unimportant</span>
-              )}
+              <span className="stat minor">{stats.unimportantLines} unimportant</span>
               {!props.busy && <span className="elapsed">{Math.round(props.elapsedMs)} ms</span>}
             </>
           )}
           {props.busy && <span className="elapsed">Comparing…</span>}
-        </span>
-
-        <button
-          type="button"
-          className="icon-button"
-          onClick={props.onRefresh}
-          disabled={!props.canRefresh}
-          title="Refresh: reload both files from disk (F5)"
-          aria-label="Refresh"
-        >
-          <RefreshIcon />
-        </button>
-
-        <ThemeButton
-          theme={props.theme}
-          onToggle={() => props.onThemeChange(props.theme === "dark" ? "light" : "dark")}
-        />
-      </div>
+        </div>
+      )}
     </div>
   );
 }

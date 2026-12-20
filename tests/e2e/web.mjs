@@ -353,6 +353,7 @@ const paneLines = (side) =>
     `[...document.querySelectorAll('.pane-${side} .row')].map((r) => r.querySelector('.txt')?.innerText ?? '').filter(Boolean)`,
   );
 const stats = () => js(`document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim()`);
+const diffCount = () => js(`document.querySelector('.diff-count')?.innerText.trim()`);
 const fileStatus = (side) =>
   js(`document.querySelector('.file-status-${side}')?.innerText.replace(/\\s+/g, ' ').trim()`);
 async function open(url) {
@@ -436,7 +437,8 @@ async function run() {
   const s1 = await stats();
   check(
     "differences are counted",
-    s1?.startsWith("3 differences") &&
+    (await diffCount()) === "3" &&
+      s1?.startsWith("1 modified") &&
       s1.includes("1 modified") &&
       s1.includes("1 inserted") &&
       s1.includes("1 deleted"),
@@ -484,8 +486,8 @@ async function run() {
     });
     return waitFor(`window.__lastDiffClick === ${JSON.stringify(`${side}:${line}`)}`);
   };
-  const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`;
-  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`;
+  const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.diff-count')?.innerText === '1 of 3'`;
+  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.diff-count')?.innerText === '3'`;
   // This browser-side observer marks the input pipeline, not DOM delivery.
   // Scope it to the first Linux CDP click and its existing witness window.
   let mouseDownObserved = process.platform === "linux" ? 0 : null;
@@ -568,12 +570,71 @@ async function run() {
   // Back to the first difference, on the right, for the steps below.
   check("the click sets up the right pane", await clickDiffRow("b", 1));
   await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`);
+  const toolbarLayout = () =>
+    js(`(() => {
+      const box = (selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, center: r.top + r.height / 2 };
+      };
+      const toolbar = box('.comparison-toolbar');
+      const primary = box('.toolbar-primary');
+      const differences = box('.diff-nav');
+      const find = box('.find-nav');
+      const utilities = box('.toolbar-utilities');
+      const statsBox = box('.stats');
+      const groups = [primary, differences, find, utilities];
+      return {
+        innerWidth,
+        toolbarScrollWidth: document.querySelector('.comparison-toolbar').scrollWidth,
+        toolbarClientWidth: document.querySelector('.comparison-toolbar').clientWidth,
+        toolbar,
+        primary,
+        differences,
+        find,
+        utilities,
+        statsBox,
+        groupsInside: groups.every((g) => g.left >= toolbar.left && g.right <= toolbar.right),
+        differenceLabel: document.querySelector('.diff-nav .toolbar-group-label')?.innerText,
+        differenceCount: document.querySelector('.diff-count')?.innerText,
+        findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText,
+        statsText: document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim(),
+        refreshVisible: !!document.querySelector('[aria-label="Refresh"]'),
+        themeVisible: !!document.querySelector('[aria-label^="Switch to "]'),
+      };
+    })()`);
+  const wideToolbar = await toolbarLayout();
   check(
-    "the arrows sit in the middle of the toolbar",
-    await js(
-      `(() => { const t = document.querySelector('.toolbar').getBoundingClientRect(); const n = document.querySelector('.diff-nav').getBoundingClientRect(); return Math.abs((t.left + t.width / 2) - (n.left + n.width / 2)) <= 2; })()`,
-    ),
+    "wide toolbar keeps labeled groups and utilities on one controls row",
+    Math.abs(wideToolbar.primary.center - wideToolbar.differences.center) <= 2 &&
+      Math.abs(wideToolbar.differences.center - wideToolbar.find.center) <= 2 &&
+      Math.abs(wideToolbar.find.center - wideToolbar.utilities.center) <= 2 &&
+      wideToolbar.groupsInside &&
+      wideToolbar.toolbarScrollWidth <= wideToolbar.toolbarClientWidth &&
+      wideToolbar.differenceLabel === "Differences" &&
+      wideToolbar.differenceCount === "1 of 3" &&
+      wideToolbar.findLabel === "Find" &&
+      wideToolbar.statsBox.top >= wideToolbar.differences.bottom &&
+      /1 modified 1 inserted 1 deleted 0 unimportant \d+ ms/.test(wideToolbar.statsText) &&
+      wideToolbar.refreshVisible &&
+      wideToolbar.themeVisible,
+    JSON.stringify(wideToolbar),
   );
+  win.setSize(760, 900);
+  await sleep(250);
+  const narrowToolbar = await toolbarLayout();
+  check(
+    "narrow toolbar wraps Differences and Find intact below primary controls and utilities",
+    Math.abs(narrowToolbar.primary.center - narrowToolbar.utilities.center) <= 2 &&
+      narrowToolbar.differences.top >= narrowToolbar.primary.bottom &&
+      Math.abs(narrowToolbar.differences.center - narrowToolbar.find.center) <= 2 &&
+      narrowToolbar.groupsInside &&
+      narrowToolbar.toolbarScrollWidth <= narrowToolbar.toolbarClientWidth &&
+      narrowToolbar.refreshVisible &&
+      narrowToolbar.themeVisible,
+    JSON.stringify(narrowToolbar),
+  );
+  win.setSize(1400, 900);
+  await sleep(250);
   await clickText(".menubar-title", "View");
   check(
     "Next and Previous Difference are no longer menu items",
@@ -594,7 +655,7 @@ async function run() {
   check(
     "editing clears the outline once the comparison updates",
     await waitFor(
-      `document.querySelectorAll('.diff-landed').length === 0 && !document.querySelector('.stats strong')?.innerText.includes(' of ')`,
+      `document.querySelectorAll('.diff-landed').length === 0 && !document.querySelector('.diff-count')?.innerText.includes(' of ')`,
     ),
   );
   check(
@@ -848,7 +909,7 @@ async function run() {
   await open(launch(join(F, "plain.txt"), join(F, "bom-crlf.txt")).url);
   check(
     "identical text in different encodings and line endings says so",
-    (await stats())?.startsWith("Identical text; encoding and line endings differ"),
+    (await diffCount()) === "Identical text; encoding and line endings differ",
     await stats(),
   );
   check(
@@ -873,7 +934,8 @@ async function run() {
   check(
     "the final newline starts an empty line 4 on the left, as in an editor",
     (await delRows()) === "4" &&
-      (await stats())?.startsWith("1 difference 0 modified 0 inserted 1 deleted"),
+      (await diffCount()) === "1" &&
+      (await stats())?.startsWith("0 modified 0 inserted 1 deleted"),
     `${await delRows()} / ${await stats()}`,
   );
   check(
@@ -898,7 +960,7 @@ async function run() {
   await clickEl('[aria-label="Copy to right"]');
   check(
     "copying it across makes them identical",
-    await waitFor(`document.querySelector('.stats strong')?.innerText === 'Identical'`),
+    await waitFor(`document.querySelector('.diff-count')?.innerText === 'Identical'`),
     await stats(),
   );
   await clickText(".menubar-title", "File");
@@ -911,7 +973,7 @@ async function run() {
   await menu("Edit", "Undo");
   check(
     "undo takes it away again",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === '1'`)) &&
       (await fileStatus("b"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("b")}`,
   );
@@ -926,14 +988,14 @@ async function run() {
   await key("Backspace");
   check(
     "Backspace on the empty line removes the newline, as in an editor",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === 'Identical'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === 'Identical'`)) &&
       (await fileStatus("a"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("a")}`,
   );
   await menu("Edit", "Undo");
   check(
     "and undo puts it back, unedited",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === '1'`)) &&
       !(await js(`!!document.querySelector('.pane-header .edited')`)),
   );
 
@@ -970,7 +1032,7 @@ async function run() {
   );
   check(
     "leaving one real difference",
-    (await stats())?.startsWith("1 difference 1 modified"),
+    (await diffCount()) === "1" && (await stats())?.startsWith("1 modified"),
     await stats(),
   );
   check(
@@ -1009,7 +1071,7 @@ async function run() {
     "typing, Backspace, Save and Undo do nothing",
     !(await js(`!!document.querySelector('.pane-header .edited')`)) &&
       readFileSync(join(F, "pretty.json"), "utf8") === rightBefore &&
-      (await stats())?.startsWith("1 difference"),
+      (await diffCount()) === "1",
   );
   check(
     "the merge arrows are disabled, saying why",
@@ -1108,7 +1170,7 @@ async function run() {
   check(
     "Prettify after saving shows the saved text",
     await waitFor(
-      `document.querySelector('.file-status-a')?.innerText.includes('(prettified)') && [...document.querySelectorAll('.pane-a .txt')].some((t) => t.innerText.includes('"extra": true')) && document.querySelector('.stats')?.innerText.startsWith('Identical')`,
+      `document.querySelector('.file-status-a')?.innerText.includes('(prettified)') && [...document.querySelectorAll('.pane-a .txt')].some((t) => t.innerText.includes('"extra": true')) && document.querySelector('.diff-count')?.innerText === 'Identical'`,
     ),
     await stats(),
   );
@@ -1116,7 +1178,7 @@ async function run() {
   check(
     "and turning it off shows the saved text too",
     await waitFor(
-      `!document.querySelector('.prettify-bar') && document.querySelector('.stats')?.innerText.startsWith('Identical') && document.querySelector('.pane-a .txt')?.innerText.includes('"extra":true')`,
+      `!document.querySelector('.prettify-bar') && document.querySelector('.diff-count')?.innerText === 'Identical' && document.querySelector('.pane-a .txt')?.innerText.includes('"extra":true')`,
     ),
     await stats(),
   );
