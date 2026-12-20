@@ -146,11 +146,17 @@ body {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  /* Whole groups wrap to the next row when they no longer fit; their
+     controls never shrink or clip, however wide the count gets. */
   gap: 6px;
   padding: 4px 6px 4px 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 7px;
+}
+
+.toolbar-group > * {
+  flex: 0 0 auto;
 }
 
 .toolbar-group-label {
@@ -167,7 +173,10 @@ body {
 }
 
 .diff-count {
+  /* The component sets a wider minimum sized to this file's total, so the
+     count changing shape never moves the Find group. */
   min-width: 24px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
 }

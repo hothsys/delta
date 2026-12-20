@@ -66,6 +66,12 @@ export function Toolbar(props: ToolbarProps) {
       : props.position
         ? `${props.position.index} of ${stats.changeBlocks}`
         : `${stats.changeBlocks}`;
+  // Reserve room for the widest count this comparison can show ("38 of 38"),
+  // so stepping through differences does not push the Find group sideways.
+  const differenceCountMinWidth =
+    stats && stats.changeBlocks > 0
+      ? `${`${stats.changeBlocks} of ${stats.changeBlocks}`.length}ch`
+      : undefined;
 
   return (
     <div className="toolbar comparison-toolbar">
@@ -110,7 +116,11 @@ export function Toolbar(props: ToolbarProps) {
 
         <fieldset className="toolbar-group diff-nav" aria-label="Differences">
           <span className="toolbar-group-label">Differences</span>
-          <strong className="diff-count" aria-live="polite">
+          <strong
+            className="diff-count"
+            aria-live="polite"
+            style={{ minWidth: differenceCountMinWidth }}
+          >
             {differenceCount}
           </strong>
           <button
