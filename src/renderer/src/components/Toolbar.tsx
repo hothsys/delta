@@ -23,7 +23,7 @@ interface ToolbarProps {
   identicalNote?: string | null;
   /** Moves to the previous (-1) or next (1) difference. */
   onDifference: (direction: 1 | -1) => void;
-  /** The difference just moved to, while the caret is still there: shown as "2 of 5". */
+  /** The current difference position, kept across pane clicks: shown as "2 of 5". */
   position?: { index: number; total: number } | null;
   busy: boolean;
   elapsedMs: number;

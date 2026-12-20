@@ -487,7 +487,9 @@ async function run() {
     return waitFor(`window.__lastDiffClick === ${JSON.stringify(`${side}:${line}`)}`);
   };
   const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.diff-count')?.innerText === '1 of 3'`;
-  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.diff-count')?.innerText === '3'`;
+  // Clicking into a pane dismisses the outline but keeps the counted position:
+  // "1 of 3" must not collapse back to "3" just because the pane took focus.
+  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.diff-count')?.innerText === '1 of 3'`;
   // This browser-side observer marks the input pipeline, not DOM delivery.
   // Scope it to the first Linux CDP click and its existing witness window.
   let mouseDownObserved = process.platform === "linux" ? 0 : null;
@@ -552,19 +554,31 @@ async function run() {
     await stats(),
   );
   check(
-    "clicking a different line in the same pane clears the outline and count",
+    "clicking a different line in the same pane clears the outline but keeps the count",
     (await clickDiffRow("a", 1)) && (await waitFor(clearedOutline)),
     await stats(),
   );
   check("F7 lands in the left pane again", await f7Until(landedOutline), await stats());
   check(
-    "clicking elsewhere clears the outline and the count",
+    "clicking into the other pane clears the outline but keeps the count",
     (await clickDiffRow("b", 1)) && (await waitFor(clearedOutline)),
     `pointer reached ${(await js(`window.__lastDiffClick`)) ?? "none"}; ${await stats()}`,
   );
   check(
-    "returning to the old landing does not revive its outline and count",
+    "returning to the old landing does not revive its outline, and the count stays",
     (await clickDiffRow("a", 2)) && (await waitFor(clearedOutline)),
+    await stats(),
+  );
+  check(
+    "clicking another difference moves the count to it",
+    (await clickDiffRow("a", 4)) &&
+      (await waitFor(`document.querySelector('.diff-count')?.innerText === '2 of 3'`)),
+    await stats(),
+  );
+  check(
+    "clicking equal text after that keeps the new count",
+    (await clickDiffRow("a", 1)) &&
+      (await waitFor(`document.querySelector('.diff-count')?.innerText === '2 of 3'`)),
     await stats(),
   );
   // Back to the first difference, on the right, for the steps below.
@@ -599,6 +613,20 @@ async function run() {
         findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText ?? null,
         findGroupLabel: document.querySelector('.find-nav').getAttribute('aria-label'),
         findPlaceholder: document.querySelector('.find-input').placeholder,
+        findPlaceholderContrast: (() => {
+          const input = document.querySelector('.find-input');
+          const parse = (c) => c.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+          const lum = (rgb) => {
+            const lin = rgb.map((v) => {
+              const s = v / 255;
+              return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+          };
+          const fg = lum(parse(getComputedStyle(input, '::placeholder').color));
+          const bg = lum(parse(getComputedStyle(input).backgroundColor));
+          return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        })(),
         findAriaLabel: document.querySelector('.find-input').getAttribute('aria-label'),
         findInput: box('.find-input'),
         findCount: box('.find-count'),
@@ -635,6 +663,7 @@ async function run() {
       layout.findLabel === null &&
       layout.findGroupLabel === "Find" &&
       layout.findPlaceholder === "Find" &&
+      layout.findPlaceholderContrast >= 4.5 &&
       layout.findAriaLabel === "Find in diff" &&
       layout.findPrev.left - beforeArrows >= 0 &&
       layout.findPrev.left - beforeArrows <= 12 &&

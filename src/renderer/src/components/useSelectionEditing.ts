@@ -49,8 +49,8 @@ export interface SelectionEditingOptions {
   onUndoSide: (side: Side) => UndoResult | null;
   onRedo: () => UndoResult | null;
   /**
-   * Which difference the caret was last moved to by F7 or the toolbar arrows, as "2 of 5",
-   * while it's still there (null once it moves away, or the text changes).
+   * Which difference navigation last moved to (or a click last selected), as "2 of 5".
+   * Clicking into a pane to focus or inspect keeps it; only a new diff clears it.
    */
   onLandedChange?: (position: { index: number; total: number } | null) => void;
   /** Scroll sync, consumed for caret-into-view on moves and edits, never the reverse. */
@@ -146,6 +146,12 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     line: number;
     flash: number;
   } | null>(null);
+  /**
+   * The difference the toolbar counts ("4 of 38"). Separate from the landed outline:
+   * clicking into a pane dismisses the outline, but the count stays until navigation
+   * moves, a click selects another difference, or a new diff replaces the blocks.
+   */
+  const [diffBlock, setDiffBlock] = useState<number | null>(null);
 
   // Selections can point past the end after edits elsewhere; always read them clamped.
   // This is the only accessor: keyboard and pointer consumers must use it, never raw state.
@@ -162,6 +168,17 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
       setLanded((prev) =>
         prev && (prev.side !== side || prev.line !== s.head.line) ? null : prev,
       );
+      // A click on another difference moves the count to it; a click anywhere else
+      // (focusing the pane, inspecting equal text) keeps the current position.
+      const inv = side === "a" ? rows.aRow : rows.bRow;
+      const row = inv.length ? inv[Math.min(s.head.line, inv.length - 1)] : -1;
+      for (let i = 0; i < blocks.length; i++) {
+        const end = i + 1 < blocks.length ? rows.blockStart[i + 1] : rows.count;
+        if (row >= rows.blockStart[i] && row < end) {
+          if (blocks[i].kind !== "equal" && blocks[i].kind !== "unimportant") setDiffBlock(i);
+          break;
+        }
+      }
     }
     setSelections((prev) => ({ ...prev, [side]: s }));
   };
@@ -266,10 +283,11 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     });
   };
 
-  // A new diff clears the landed outline.
+  // A new diff clears the landed outline and the counted position.
   useEffect(() => {
     void blocks;
     setLanded(null);
+    setDiffBlock(null);
   }, [blocks]);
   const landedHere =
     landed &&
@@ -286,19 +304,20 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
         flash: landedHere.flash,
       }
     : null;
-  const landedIndex = landedHere
-    ? blocks
-        .slice(0, landedHere.block + 1)
-        .filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length
-    : 0;
+  const diffIndex =
+    diffBlock !== null && blocks[diffBlock]
+      ? blocks
+          .slice(0, diffBlock + 1)
+          .filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length
+      : 0;
   const changeCount = useMemo(
     () => blocks.filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length,
     [blocks],
   );
   const { onLandedChange } = options;
   useEffect(
-    () => onLandedChange?.(landedHere ? { index: landedIndex, total: changeCount } : null),
-    [landedIndex, changeCount, landedHere, onLandedChange],
+    () => onLandedChange?.(diffIndex ? { index: diffIndex, total: changeCount } : null),
+    [diffIndex, changeCount, onLandedChange],
   );
   useEffect(() => () => onLandedChange?.(null), [onLandedChange]);
 
@@ -340,6 +359,7 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     const line = r < rows.count ? index[r] : Math.max(0, linesOf(side).length - 1);
     select(side, caretAt({ line, col: 0 }));
     lastJump.current = { side, line, row: startRow };
+    setDiffBlock(target);
     setLanded((prev) => ({ block: target, side, line, flash: (prev?.flash ?? 0) + 1 }));
     const el = scroll.refs[side].current;
     if (el)

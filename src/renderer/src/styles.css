@@ -9,6 +9,7 @@
   --bg: #f2f1ec;
   --fg: #2f3236;
   --muted: #5f646b;
+  --placeholder: #5f646b;
   --border: #d3d1c9;
   --chrome-bg: #e7e5df;
   --control-bg: #f7f6f2;
@@ -42,6 +43,7 @@
   --bg: #1e1e1e;
   --fg: #d4d4d4;
   --muted: #8b949e;
+  --placeholder: #939da7;
   --border: #3c3c3c;
   --chrome-bg: #252526;
   --control-bg: #2d2d2d;
@@ -181,6 +183,13 @@ body {
   background: var(--control-bg);
   border: 1px solid var(--border);
   border-radius: 5px;
+}
+
+/* The placeholder is the only visible Find cue when empty, so it uses a placeholder
+   text colour (at least 4.5:1 on the field in both themes), not the browser gray. */
+.find-input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }
 
 .find-input:disabled {
