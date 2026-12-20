@@ -596,7 +596,15 @@ async function run() {
         groupsInside: groups.every((g) => g.left >= toolbar.left && g.right <= toolbar.right),
         differenceLabel: document.querySelector('.diff-nav .toolbar-group-label')?.innerText,
         differenceCount: document.querySelector('.diff-count')?.innerText,
-        findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText,
+        findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText ?? null,
+        findGroupLabel: document.querySelector('.find-nav').getAttribute('aria-label'),
+        findPlaceholder: document.querySelector('.find-input').placeholder,
+        findAriaLabel: document.querySelector('.find-input').getAttribute('aria-label'),
+        findInput: box('.find-input'),
+        findCount: box('.find-count'),
+        findCountText: document.querySelector('.find-count')?.innerText ?? '',
+        findPrev: box('[aria-label="Previous match"]'),
+        findNext: box('[aria-label="Next match"]'),
         statsText: document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim(),
         refreshVisible: !!document.querySelector('[aria-label="Refresh"]'),
         themeVisible: !!document.querySelector('[aria-label^="Switch to "]'),
@@ -617,6 +625,26 @@ async function run() {
         })(),
       };
     })()`);
+  // Compact Find group: no visible label outside the field (placeholder plus
+  // accessible name carry it), and the arrows sit beside the field, or beside
+  // the match count when one is shown, with no reserved empty gap.
+  const findGroupCompact = (layout) => {
+    const countShown = layout.findCountText.trim().length > 0;
+    const beforeArrows = countShown ? layout.findCount.right : layout.findInput.right;
+    return (
+      layout.findLabel === null &&
+      layout.findGroupLabel === "Find" &&
+      layout.findPlaceholder === "Find" &&
+      layout.findAriaLabel === "Find in diff" &&
+      layout.findPrev.left - beforeArrows >= 0 &&
+      layout.findPrev.left - beforeArrows <= 12 &&
+      layout.findNext.left - layout.findPrev.right >= 0 &&
+      layout.findNext.left - layout.findPrev.right <= 12 &&
+      layout.findInput.left - layout.find.left <= 12 &&
+      layout.find.right - layout.findNext.right <= 12 &&
+      layout.find.width <= layout.findNext.right - layout.findInput.left + 24
+    );
+  };
   const wideToolbar = await toolbarLayout();
   check(
     "wide toolbar keeps labeled groups and utilities on one controls row",
@@ -627,7 +655,7 @@ async function run() {
       wideToolbar.toolbarScrollWidth <= wideToolbar.toolbarClientWidth &&
       wideToolbar.differenceLabel === "Differences" &&
       wideToolbar.differenceCount === "1 of 3" &&
-      wideToolbar.findLabel === "Find" &&
+      findGroupCompact(wideToolbar) &&
       wideToolbar.statsBox.top >= wideToolbar.differences.bottom &&
       /1 modified 1 inserted 1 deleted 0 unimportant \d+ ms/.test(wideToolbar.statsText) &&
       wideToolbar.refreshVisible &&
@@ -643,6 +671,7 @@ async function run() {
       Math.abs(intermediateToolbar.differences.center - intermediateToolbar.find.center) <= 2 &&
       Math.abs(intermediateToolbar.find.center - intermediateToolbar.utilities.center) <= 2 &&
       intermediateToolbar.groupsInside &&
+      findGroupCompact(intermediateToolbar) &&
       intermediateToolbar.toolbarScrollWidth <= intermediateToolbar.toolbarClientWidth &&
       intermediateToolbar.refreshVisible &&
       intermediateToolbar.themeVisible,
@@ -654,6 +683,7 @@ async function run() {
   check(
     "narrow toolbar wraps whole groups intact without clipping or hiding utilities",
     narrowToolbar.find.top >= narrowToolbar.primary.bottom &&
+      findGroupCompact(narrowToolbar) &&
       narrowToolbar.groupsInside &&
       narrowToolbar.toolbarScrollWidth <= narrowToolbar.toolbarClientWidth &&
       narrowToolbar.refreshVisible &&
@@ -1528,6 +1558,7 @@ async function run() {
       Math.abs(foldersToolbar.primary.center - foldersToolbar.differences.center) <= 2 &&
       Math.abs(foldersToolbar.differences.center - foldersToolbar.find.center) <= 2 &&
       Math.abs(foldersToolbar.find.center - foldersToolbar.utilities.center) <= 2 &&
+      findGroupCompact(foldersToolbar) &&
       foldersToolbar.groupsInside &&
       foldersToolbar.toolbarScrollWidth <= foldersToolbar.toolbarClientWidth,
     JSON.stringify(foldersToolbar),
@@ -1540,6 +1571,7 @@ async function run() {
     narrowFoldersToolbar.foldersButton?.width > 0 &&
       narrowFoldersToolbar.foldersButton.left >= narrowFoldersToolbar.toolbar.left &&
       narrowFoldersToolbar.foldersButton.right <= narrowFoldersToolbar.toolbar.right &&
+      findGroupCompact(narrowFoldersToolbar) &&
       narrowFoldersToolbar.groupsInside &&
       narrowFoldersToolbar.toolbarScrollWidth <= narrowFoldersToolbar.toolbarClientWidth &&
       narrowFoldersToolbar.refreshVisible &&

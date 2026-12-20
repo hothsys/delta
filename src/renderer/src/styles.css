@@ -187,11 +187,22 @@ body {
   opacity: 0.5;
 }
 
+/* Compact: the group hugs its controls, so the arrows sit beside the field
+   (and beside the match count when one is shown) instead of across a gap. */
+.find-nav {
+  flex: 0 0 auto;
+  width: fit-content;
+  max-width: 100%;
+  padding-left: 6px;
+}
+
 .find-count {
-  min-width: 86px;
-  text-align: center;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.find-count:empty {
+  display: none;
 }
 
 .toolbar select,

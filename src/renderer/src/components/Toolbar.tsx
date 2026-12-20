@@ -138,7 +138,6 @@ export function Toolbar(props: ToolbarProps) {
         </fieldset>
 
         <fieldset className="toolbar-group find-nav" aria-label="Find">
-          <span className="toolbar-group-label">Find</span>
           <input
             type="text"
             className="find-input"
