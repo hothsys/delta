@@ -619,14 +619,26 @@ async function run() {
       wideToolbar.themeVisible,
     JSON.stringify(wideToolbar),
   );
+  win.setSize(1180, 900);
+  await sleep(250);
+  const intermediateToolbar = await toolbarLayout();
+  check(
+    "intermediate toolbar stays on one row while the actual groups fit",
+    Math.abs(intermediateToolbar.primary.center - intermediateToolbar.differences.center) <= 2 &&
+      Math.abs(intermediateToolbar.differences.center - intermediateToolbar.find.center) <= 2 &&
+      Math.abs(intermediateToolbar.find.center - intermediateToolbar.utilities.center) <= 2 &&
+      intermediateToolbar.groupsInside &&
+      intermediateToolbar.toolbarScrollWidth <= intermediateToolbar.toolbarClientWidth &&
+      intermediateToolbar.refreshVisible &&
+      intermediateToolbar.themeVisible,
+    JSON.stringify(intermediateToolbar),
+  );
   win.setSize(760, 900);
   await sleep(250);
   const narrowToolbar = await toolbarLayout();
   check(
-    "narrow toolbar wraps Differences and Find intact below primary controls and utilities",
-    Math.abs(narrowToolbar.primary.center - narrowToolbar.utilities.center) <= 2 &&
-      narrowToolbar.differences.top >= narrowToolbar.primary.bottom &&
-      Math.abs(narrowToolbar.differences.center - narrowToolbar.find.center) <= 2 &&
+    "narrow toolbar wraps whole groups intact without clipping or hiding utilities",
+    narrowToolbar.find.top >= narrowToolbar.primary.bottom &&
       narrowToolbar.groupsInside &&
       narrowToolbar.toolbarScrollWidth <= narrowToolbar.toolbarClientWidth &&
       narrowToolbar.refreshVisible &&

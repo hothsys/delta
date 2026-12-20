@@ -189,8 +189,6 @@ export function Toolbar(props: ToolbarProps) {
           </button>
         </fieldset>
 
-        <span className="toolbar-break" aria-hidden="true" />
-
         <div className="toolbar-utilities">
           <button
             type="button"
