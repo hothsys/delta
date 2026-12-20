@@ -600,6 +600,21 @@ async function run() {
         statsText: document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim(),
         refreshVisible: !!document.querySelector('[aria-label="Refresh"]'),
         themeVisible: !!document.querySelector('[aria-label^="Switch to "]'),
+        foldersButton: (() => {
+          const button = [...document.querySelectorAll('.toolbar button')].find(
+            (b) => b.innerText.trim() === '← Folders',
+          );
+          if (!button) return null;
+          const r = button.getBoundingClientRect();
+          return {
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+            width: r.width,
+            title: button.title,
+          };
+        })(),
       };
     })()`);
   const wideToolbar = await toolbarLayout();
@@ -1502,6 +1517,37 @@ async function run() {
       `!!document.querySelector('.diff-view') && document.querySelector('.pane-a .txt')?.innerText === 'aaaa'`,
     ),
   );
+  win.setSize(1180, 900);
+  await sleep(250);
+  const foldersToolbar = await toolbarLayout();
+  check(
+    "Folders button stays visible and the toolbar stays on one row at 1180px",
+    foldersToolbar.foldersButton?.title === "Back to the folder comparison" &&
+      foldersToolbar.foldersButton.left >= foldersToolbar.primary.left &&
+      foldersToolbar.foldersButton.right <= foldersToolbar.primary.right &&
+      Math.abs(foldersToolbar.primary.center - foldersToolbar.differences.center) <= 2 &&
+      Math.abs(foldersToolbar.differences.center - foldersToolbar.find.center) <= 2 &&
+      Math.abs(foldersToolbar.find.center - foldersToolbar.utilities.center) <= 2 &&
+      foldersToolbar.groupsInside &&
+      foldersToolbar.toolbarScrollWidth <= foldersToolbar.toolbarClientWidth,
+    JSON.stringify(foldersToolbar),
+  );
+  win.setSize(760, 900);
+  await sleep(250);
+  const narrowFoldersToolbar = await toolbarLayout();
+  check(
+    "Folders button stays visible when the toolbar wraps at 760px",
+    narrowFoldersToolbar.foldersButton?.width > 0 &&
+      narrowFoldersToolbar.foldersButton.left >= narrowFoldersToolbar.toolbar.left &&
+      narrowFoldersToolbar.foldersButton.right <= narrowFoldersToolbar.toolbar.right &&
+      narrowFoldersToolbar.groupsInside &&
+      narrowFoldersToolbar.toolbarScrollWidth <= narrowFoldersToolbar.toolbarClientWidth &&
+      narrowFoldersToolbar.refreshVisible &&
+      narrowFoldersToolbar.themeVisible,
+    JSON.stringify(narrowFoldersToolbar),
+  );
+  win.setSize(1400, 900);
+  await sleep(250);
   writeFileSync(join(R, "brand-new.txt"), "new\n"); // now on both sides, the same
   await sleep(2000);
   await clickText(".toolbar button", "← Folders");
