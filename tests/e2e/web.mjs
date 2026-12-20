@@ -180,6 +180,24 @@ async function requireReady(checkpoint, expr, ms = 8000) {
   retainFailureEvidence(checkpoint, { timeoutMs: ms, lastObservation: last });
   throw new Error(`${checkpoint}: timed out after ${ms} ms (last observation: ${last})`);
 }
+/** Wait for fixture observations; failure output contains only fixed condition labels. */
+async function requireObserved(checkpoint, missingConditions, ms = 8000) {
+  const deadline = Date.now() + ms;
+  let missing = ["observation unavailable"];
+  while (Date.now() < deadline) {
+    try {
+      missing = await missingConditions();
+      if (missing.length === 0) return;
+    } catch {
+      missing = ["observation unavailable"];
+    }
+    await sleep(Math.min(50, Math.max(0, deadline - Date.now())));
+  }
+  const lastObservation = `missing: ${missing.join(", ")}`;
+  retainFailureEvidence(checkpoint, { timeoutMs: ms, lastObservation });
+  throw new Error(`${checkpoint}: timed out after ${ms} ms (${lastObservation})`);
+}
+
 /** Polls a file on disk until its contents satisfy pred: saves land asynchronously. */
 async function waitForFile(path, pred, ms = 8000) {
   const t0 = Date.now();
@@ -657,19 +675,38 @@ async function run() {
   );
 
   section("Saving keeps encoding and line endings");
+  const latinFixture = join(F, "latin1.txt");
+  const latinBytes = Buffer.from("caf\xe9s\r\nna\xefve\r\n", "latin1");
+  const utf8Text = "cafés✓\r\nnaïve\r\n";
+  const latinStatus = "Latin-1 CRLF 2 lines";
+  const utf8Status = "UTF-8 CRLF 2 lines";
+  async function saveConditions(bytes, status) {
+    const missing = [];
+    try {
+      if (!readFileSync(latinFixture).equals(bytes)) missing.push("saved fixture bytes");
+    } catch {
+      missing.push("saved fixture bytes");
+    }
+    try {
+      if (!(await fileStatus("a"))?.startsWith(status)) missing.push("encoding and CRLF status");
+    } catch {
+      missing.push("encoding and CRLF status");
+    }
+    return missing;
+  }
   await clickEl(".pane-a .row", { dx: 120 });
   await key("End");
   await type("s");
   await menu("File", "Save");
-  await sleep(500);
+  await requireObserved("Latin-1 save completes", () => saveConditions(latinBytes, latinStatus));
   check(
     "Latin-1 and CRLF are preserved",
-    readFileSync(join(F, "latin1.txt")).equals(Buffer.from("caf\xe9s\r\nna\xefve\r\n", "latin1")),
-    readFileSync(join(F, "latin1.txt")).toString("hex"),
+    readFileSync(latinFixture).equals(latinBytes),
+    readFileSync(latinFixture).toString("hex"),
   );
   check(
     "the status line says Latin-1 and CRLF",
-    (await fileStatus("a"))?.startsWith("Latin-1 CRLF 2 lines"),
+    (await fileStatus("a"))?.startsWith(latinStatus),
     await fileStatus("a"),
   );
   await type("✓");
@@ -679,11 +716,13 @@ async function run() {
     await waitFor(`document.querySelector('.confirm-dialog')?.innerText.includes('as UTF-8')`),
   );
   await clickEl(".confirm-dialog button.primary");
-  await sleep(500);
+  await requireObserved("UTF-8 conversion completes", () =>
+    saveConditions(Buffer.from(utf8Text), utf8Status),
+  );
   check(
     "and afterwards the status line says UTF-8",
-    (await fileStatus("a"))?.startsWith("UTF-8 CRLF 2 lines") &&
-      readFileSync(join(F, "latin1.txt"), "utf8") === "cafés✓\r\nnaïve\r\n",
+    (await fileStatus("a"))?.startsWith(utf8Status) &&
+      readFileSync(latinFixture, "utf8") === utf8Text,
     await fileStatus("a"),
   );
 
@@ -1430,28 +1469,35 @@ async function run() {
   );
 
   section("Logging");
-  await sleep(1500); // the page sends its entries about once a second
+  const startMarker = /INFO {2}server {3}Delta started .*level=info/;
+  const saveMarker = /INFO {2}files {4}Saved {2}path=\S+right\.txt bytes=\d+/;
+  const actionMarkers = [
+    ["file comparison", "ui.files Comparing files"],
+    ["merge copy", "ui.merge Copied a change to the right"],
+    ["undo", "ui.edit  Undo"],
+    ["next difference", "ui.view  Next difference"],
+    ["folder comparison", "ui.folders Compare by changed"],
+    ["reload from disk", "ui.files Reloaded from disk"],
+  ];
+  await requireObserved("Server and renderer logs flush", () => {
+    const text = logText();
+    return [
+      ...(startMarker.test(text) ? [] : ["server startup"]),
+      ...actionMarkers.filter(([, marker]) => !text.includes(marker)).map(([label]) => label),
+      ...(saveMarker.test(text) ? [] : ["file save"]),
+      ...(text.includes("INFO  folders  Copied") ? [] : ["folder copy"]),
+    ];
+  });
   const text = logText();
-  check(
-    "the server logs that it started",
-    /INFO {2}server {3}Delta started .*level=info/.test(text),
-  );
+  check("the server logs that it started", startMarker.test(text));
   check(
     "the page's actions are logged",
-    [
-      "ui.files Comparing files",
-      "ui.merge Copied a change to the right",
-      "ui.edit  Undo",
-      "ui.view  Next difference",
-      "ui.folders Compare by changed",
-      "ui.files Reloaded from disk",
-    ].every((s) => text.includes(s)),
+    actionMarkers.every(([, marker]) => text.includes(marker)),
     text.slice(-1500),
   );
   check(
     "so are saves and copies, with paths and sizes",
-    /INFO {2}files {4}Saved {2}path=\S+right\.txt bytes=\d+/.test(text) &&
-      text.includes("INFO  folders  Copied"),
+    saveMarker.test(text) && text.includes("INFO  folders  Copied"),
   );
   check(
     "file contents never are",
@@ -1483,11 +1529,11 @@ async function run() {
     "Recent comparisons are visible after closing Help",
     `!!document.querySelector('.recents') && !document.querySelector('.menubar-panel')`,
   );
-  await sleep(1500);
-  check(
-    "requests are logged while it is on",
-    /DEBUG server {3}POST \/api\/recents\/list {2}status=200/.test(logText()),
+  const debugRequest = /DEBUG server {3}POST \/api\/recents\/list {2}status=200/;
+  await requireObserved("Debug request log flushes", () =>
+    debugRequest.test(logText()) ? [] : ["successful recents request"],
   );
+  check("requests are logged while it is on", debugRequest.test(logText()));
   check(
     "and it is saved for the next start",
     JSON.parse(readFileSync(join(DATA, "settings.json"), "utf8")).logLevel === "debug",
