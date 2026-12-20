@@ -306,9 +306,8 @@ export function useSelectionEditing(options: SelectionEditingOptions): Selection
     : null;
   const diffIndex =
     diffBlock !== null && blocks[diffBlock]
-      ? blocks
-          .slice(0, diffBlock + 1)
-          .filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length
+      ? blocks.slice(0, diffBlock + 1).filter((b) => b.kind !== "equal" && b.kind !== "unimportant")
+          .length
       : 0;
   const changeCount = useMemo(
     () => blocks.filter((b) => b.kind !== "equal" && b.kind !== "unimportant").length,
