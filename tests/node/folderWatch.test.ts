@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compareEntries, compareFolders, copyEntry } from "../../src/node/folders";
 import {
   type FolderChangeSubscriber,
@@ -11,6 +11,22 @@ import {
   watchFolders,
 } from "../../src/node/folderWatch";
 import type { FolderChange } from "../../src/shared/api";
+
+// Delegate to the real OS watcher; only the replacement fixture attaches a trace listener.
+const nativeWatchTap = vi.hoisted(() => ({
+  onStart: undefined as ((path: unknown, watcher: import("node:fs").FSWatcher) => void) | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...real,
+    watch: (...args: Parameters<typeof real.watch>) => {
+      const watcher = real.watch(...args);
+      nativeWatchTap.onStart?.(args[0], watcher);
+      return watcher;
+    },
+  };
+});
 
 function roots() {
   const base = mkdtempSync(join(tmpdir(), "delta-fwatch-"));
@@ -205,17 +221,61 @@ describe("watchFolders", () => {
     writeFileSync(join(staged, "from-elsewhere.txt"), "x");
     const sub = subscriber();
     opened.push(sub.s);
-    watchFolders(sub.s, [left, right]);
-    await new Promise((r) => setTimeout(r, 200));
-    rmSync(right, { recursive: true });
-    renameSync(staged, right);
-    expect(await until(() => sub.batches.some((b) => "overflow" in b))).toBe(true);
-    const seen = sub.batches.length;
-    writeFileSync(join(right, "later.txt"), "edited in the new folder");
-    const updated = await waitForCreatedFile(sub.batches, seen, left, right, "later.txt");
-    expect(updated, `Batches after the new file: ${JSON.stringify(sub.batches.slice(seen))}`).toBe(
-      true,
-    );
+    const started = performance.now();
+    const trace: string[] = [];
+    const mark = (event: string) => {
+      trace.push(`${Math.round(performance.now() - started)}ms ${event}`);
+      if (trace.length > 48) trace.shift();
+    };
+    let rightGeneration = 0;
+    nativeWatchTap.onStart = (path, watcher) => {
+      if (path !== right) return;
+      const generation = ++rightGeneration;
+      mark(`right watch ${generation} registered`);
+      watcher.on("change", (_event, name) => {
+        const kind =
+          name === null || name === ""
+            ? "unnamed"
+            : String(name) === "later.txt"
+              ? "later.txt"
+              : "other";
+        mark(`right watch ${generation} native event: ${kind}`);
+      });
+    };
+    const collect = sub.s.send;
+    sub.s.send = (batch) => {
+      const kind =
+        "overflow" in batch
+          ? "rescan"
+          : "error" in batch
+            ? "error"
+            : batch.paths.includes("later.txt")
+              ? "later.txt"
+              : "other";
+      mark(`subscriber batch: ${kind}`);
+      collect(batch);
+    };
+    try {
+      watchFolders(sub.s, [left, right]);
+      await new Promise((r) => setTimeout(r, 200));
+      rmSync(right, { recursive: true });
+      renameSync(staged, right);
+      mark("right folder replaced");
+      expect(await until(() => sub.batches.some((b) => "overflow" in b)), trace.join("; ")).toBe(
+        true,
+      );
+      const seen = sub.batches.length;
+      writeFileSync(join(right, "later.txt"), "edited in the new folder");
+      mark("later.txt written");
+      const updated = await waitForCreatedFile(sub.batches, seen, left, right, "later.txt");
+      mark(`comparison observed new file: ${updated}`);
+      expect(updated, trace.join("; ")).toBe(true);
+    } finally {
+      nativeWatchTap.onStart = undefined;
+      if (process.platform === "darwin" || process.env.DELTA_WATCH_TRACE === "1") {
+        console.info(`Replacement watcher trace: ${trace.join("; ")}`);
+      }
+    }
   }, 15000);
 
   it.each<{
