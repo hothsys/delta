@@ -9,6 +9,7 @@
   --bg: #f2f1ec;
   --fg: #2f3236;
   --muted: #5f646b;
+  --placeholder: #5f646b;
   --border: #d3d1c9;
   --chrome-bg: #e7e5df;
   --control-bg: #f7f6f2;
@@ -42,6 +43,7 @@
   --bg: #1e1e1e;
   --fg: #d4d4d4;
   --muted: #8b949e;
+  --placeholder: #939da7;
   --border: #3c3c3c;
   --chrome-bg: #252526;
   --control-bg: #2d2d2d;
@@ -106,46 +108,72 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-/* The file comparison's toolbar: two equal sides, so the difference arrows sit in the middle. */
-.toolbar-side {
+/* The file comparison's toolbar: labeled navigation groups on one controls row when they
+   fit, wrapping whole groups (never clipping arrows or hiding utility icons) when they do
+   not. Line counts stay in their own compact row below. */
+.comparison-toolbar {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolbar-controls {
   display: flex;
-  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.toolbar-primary,
+.toolbar-utilities {
+  display: flex;
   align-items: center;
   gap: 10px;
-  min-width: max-content;
 }
 
-/* The middle stays centered whatever the sides hold: equal flexible tracks that content
-   cannot stretch. (Plain flex with min-width: max-content lets a wider side push the middle
-   off-center, as on Linux's wider fallback fonts.) */
-.toolbar-centered {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-}
-.toolbar-centered .toolbar-side {
+.toolbar-primary {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-.toolbar-end {
-  justify-content: flex-end;
+.toolbar-utilities {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
-.diff-nav {
+.toolbar-group {
   display: flex;
-  gap: 4px;
-  /* A fieldset carries browser default border, margin and padding; the toolbar lays it out. */
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-
-.find-nav {
-  display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
 }
 
+.toolbar-group-label {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.diff-nav,
+.find-nav {
+  /* A fieldset carries browser default margin; the toolbar lays it out. */
+  margin: 0;
+  min-width: 0;
+}
+
+.diff-count {
+  min-width: 24px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* No fixed width cutoff: flex-wrap keeps one row while the actual groups fit, then wraps
+   whole groups intact instead of splitting either arrow pair. */
 .find-input {
   width: 150px;
   min-height: 32px;
@@ -157,15 +185,33 @@ body {
   border-radius: 5px;
 }
 
+/* The placeholder is the only visible Find cue when empty, so it uses a placeholder
+   text colour (at least 4.5:1 on the field in both themes), not the browser gray. */
+.find-input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
 .find-input:disabled {
   opacity: 0.5;
 }
 
+/* Compact: the group hugs its controls, so the arrows sit beside the field
+   (and beside the match count when one is shown) instead of across a gap. */
+.find-nav {
+  flex: 0 0 auto;
+  width: fit-content;
+  max-width: 100%;
+  padding-left: 6px;
+}
+
 .find-count {
-  min-width: 52px;
-  text-align: center;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.find-count:empty {
+  display: none;
 }
 
 .toolbar select,
@@ -215,13 +261,12 @@ body {
 
 .stats {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   align-items: baseline;
   color: var(--muted);
-}
-
-.stats strong {
-  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.25;
 }
 
 .stat.del {

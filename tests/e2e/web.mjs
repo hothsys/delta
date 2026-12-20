@@ -353,6 +353,7 @@ const paneLines = (side) =>
     `[...document.querySelectorAll('.pane-${side} .row')].map((r) => r.querySelector('.txt')?.innerText ?? '').filter(Boolean)`,
   );
 const stats = () => js(`document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim()`);
+const diffCount = () => js(`document.querySelector('.diff-count')?.innerText.trim()`);
 const fileStatus = (side) =>
   js(`document.querySelector('.file-status-${side}')?.innerText.replace(/\\s+/g, ' ').trim()`);
 async function open(url) {
@@ -436,7 +437,8 @@ async function run() {
   const s1 = await stats();
   check(
     "differences are counted",
-    s1?.startsWith("3 differences") &&
+    (await diffCount()) === "3" &&
+      s1?.startsWith("1 modified") &&
       s1.includes("1 modified") &&
       s1.includes("1 inserted") &&
       s1.includes("1 deleted"),
@@ -484,8 +486,10 @@ async function run() {
     });
     return waitFor(`window.__lastDiffClick === ${JSON.stringify(`${side}:${line}`)}`);
   };
-  const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.stats strong')?.innerText.startsWith('1 of 3 differences')`;
-  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.stats')?.innerText.startsWith('3 differences')`;
+  const landedOutline = `document.querySelectorAll('.diff-landed').length === 2 && document.querySelector('.diff-count')?.innerText === '1 of 3'`;
+  // Clicking into a pane dismisses the outline but keeps the counted position:
+  // "1 of 3" must not collapse back to "3" just because the pane took focus.
+  const clearedOutline = `document.querySelectorAll('.diff-landed').length === 0 && document.querySelector('.diff-count')?.innerText === '1 of 3'`;
   // This browser-side observer marks the input pipeline, not DOM delivery.
   // Scope it to the first Linux CDP click and its existing witness window.
   let mouseDownObserved = process.platform === "linux" ? 0 : null;
@@ -550,30 +554,173 @@ async function run() {
     await stats(),
   );
   check(
-    "clicking a different line in the same pane clears the outline and count",
+    "clicking a different line in the same pane clears the outline but keeps the count",
     (await clickDiffRow("a", 1)) && (await waitFor(clearedOutline)),
     await stats(),
   );
   check("F7 lands in the left pane again", await f7Until(landedOutline), await stats());
   check(
-    "clicking elsewhere clears the outline and the count",
+    "clicking into the other pane clears the outline but keeps the count",
     (await clickDiffRow("b", 1)) && (await waitFor(clearedOutline)),
     `pointer reached ${(await js(`window.__lastDiffClick`)) ?? "none"}; ${await stats()}`,
   );
   check(
-    "returning to the old landing does not revive its outline and count",
+    "returning to the old landing does not revive its outline, and the count stays",
     (await clickDiffRow("a", 2)) && (await waitFor(clearedOutline)),
+    await stats(),
+  );
+  check(
+    "clicking another difference moves the count to it",
+    (await clickDiffRow("a", 4)) &&
+      (await waitFor(`document.querySelector('.diff-count')?.innerText === '2 of 3'`)),
+    await stats(),
+  );
+  check(
+    "clicking equal text after that keeps the new count",
+    (await clickDiffRow("a", 1)) &&
+      (await waitFor(`document.querySelector('.diff-count')?.innerText === '2 of 3'`)),
     await stats(),
   );
   // Back to the first difference, on the right, for the steps below.
   check("the click sets up the right pane", await clickDiffRow("b", 1));
   await f7Until(`document.querySelector('.detail-b .detail-ln')?.innerText === '2'`);
+  const toolbarLayout = () =>
+    js(`(() => {
+      const box = (selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, center: r.top + r.height / 2 };
+      };
+      const toolbar = box('.comparison-toolbar');
+      const primary = box('.toolbar-primary');
+      const differences = box('.diff-nav');
+      const find = box('.find-nav');
+      const utilities = box('.toolbar-utilities');
+      const statsBox = box('.stats');
+      const groups = [primary, differences, find, utilities];
+      return {
+        innerWidth,
+        toolbarScrollWidth: document.querySelector('.comparison-toolbar').scrollWidth,
+        toolbarClientWidth: document.querySelector('.comparison-toolbar').clientWidth,
+        toolbar,
+        primary,
+        differences,
+        find,
+        utilities,
+        statsBox,
+        groupsInside: groups.every((g) => g.left >= toolbar.left && g.right <= toolbar.right),
+        differenceLabel: document.querySelector('.diff-nav .toolbar-group-label')?.innerText,
+        differenceCount: document.querySelector('.diff-count')?.innerText,
+        findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText ?? null,
+        findGroupLabel: document.querySelector('.find-nav').getAttribute('aria-label'),
+        findPlaceholder: document.querySelector('.find-input').placeholder,
+        findPlaceholderContrast: (() => {
+          const input = document.querySelector('.find-input');
+          const parse = (c) => c.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+          const lum = (rgb) => {
+            const lin = rgb.map((v) => {
+              const s = v / 255;
+              return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+          };
+          const fg = lum(parse(getComputedStyle(input, '::placeholder').color));
+          const bg = lum(parse(getComputedStyle(input).backgroundColor));
+          return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        })(),
+        findAriaLabel: document.querySelector('.find-input').getAttribute('aria-label'),
+        findInput: box('.find-input'),
+        findCount: box('.find-count'),
+        findCountText: document.querySelector('.find-count')?.innerText ?? '',
+        findPrev: box('[aria-label="Previous match"]'),
+        findNext: box('[aria-label="Next match"]'),
+        statsText: document.querySelector('.stats')?.innerText.replace(/\\s+/g, ' ').trim(),
+        refreshVisible: !!document.querySelector('[aria-label="Refresh"]'),
+        themeVisible: !!document.querySelector('[aria-label^="Switch to "]'),
+        foldersButton: (() => {
+          const button = [...document.querySelectorAll('.toolbar button')].find(
+            (b) => b.innerText.trim() === '← Folders',
+          );
+          if (!button) return null;
+          const r = button.getBoundingClientRect();
+          return {
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+            width: r.width,
+            title: button.title,
+          };
+        })(),
+      };
+    })()`);
+  // Compact Find group: no visible label outside the field (placeholder plus
+  // accessible name carry it), and the arrows sit beside the field, or beside
+  // the match count when one is shown, with no reserved empty gap.
+  const findGroupCompact = (layout) => {
+    const countShown = layout.findCountText.trim().length > 0;
+    const beforeArrows = countShown ? layout.findCount.right : layout.findInput.right;
+    return (
+      layout.findLabel === null &&
+      layout.findGroupLabel === "Find" &&
+      layout.findPlaceholder === "Find" &&
+      layout.findPlaceholderContrast >= 4.5 &&
+      layout.findAriaLabel === "Find in diff" &&
+      layout.findPrev.left - beforeArrows >= 0 &&
+      layout.findPrev.left - beforeArrows <= 12 &&
+      layout.findNext.left - layout.findPrev.right >= 0 &&
+      layout.findNext.left - layout.findPrev.right <= 12 &&
+      layout.findInput.left - layout.find.left <= 12 &&
+      layout.find.right - layout.findNext.right <= 12 &&
+      layout.find.width <= layout.findNext.right - layout.findInput.left + 24
+    );
+  };
+  const wideToolbar = await toolbarLayout();
   check(
-    "the arrows sit in the middle of the toolbar",
-    await js(
-      `(() => { const t = document.querySelector('.toolbar').getBoundingClientRect(); const n = document.querySelector('.diff-nav').getBoundingClientRect(); return Math.abs((t.left + t.width / 2) - (n.left + n.width / 2)) <= 2; })()`,
-    ),
+    "wide toolbar keeps labeled groups and utilities on one controls row",
+    Math.abs(wideToolbar.primary.center - wideToolbar.differences.center) <= 2 &&
+      Math.abs(wideToolbar.differences.center - wideToolbar.find.center) <= 2 &&
+      Math.abs(wideToolbar.find.center - wideToolbar.utilities.center) <= 2 &&
+      wideToolbar.groupsInside &&
+      wideToolbar.toolbarScrollWidth <= wideToolbar.toolbarClientWidth &&
+      wideToolbar.differenceLabel === "Differences" &&
+      wideToolbar.differenceCount === "1 of 3" &&
+      findGroupCompact(wideToolbar) &&
+      wideToolbar.statsBox.top >= wideToolbar.differences.bottom &&
+      /1 modified 1 inserted 1 deleted 0 unimportant \d+ ms/.test(wideToolbar.statsText) &&
+      wideToolbar.refreshVisible &&
+      wideToolbar.themeVisible,
+    JSON.stringify(wideToolbar),
   );
+  win.setSize(1180, 900);
+  await sleep(250);
+  const intermediateToolbar = await toolbarLayout();
+  check(
+    "intermediate toolbar stays on one row while the actual groups fit",
+    Math.abs(intermediateToolbar.primary.center - intermediateToolbar.differences.center) <= 2 &&
+      Math.abs(intermediateToolbar.differences.center - intermediateToolbar.find.center) <= 2 &&
+      Math.abs(intermediateToolbar.find.center - intermediateToolbar.utilities.center) <= 2 &&
+      intermediateToolbar.groupsInside &&
+      findGroupCompact(intermediateToolbar) &&
+      intermediateToolbar.toolbarScrollWidth <= intermediateToolbar.toolbarClientWidth &&
+      intermediateToolbar.refreshVisible &&
+      intermediateToolbar.themeVisible,
+    JSON.stringify(intermediateToolbar),
+  );
+  win.setSize(760, 900);
+  await sleep(250);
+  const narrowToolbar = await toolbarLayout();
+  check(
+    "narrow toolbar wraps whole groups intact without clipping or hiding utilities",
+    narrowToolbar.find.top >= narrowToolbar.primary.bottom &&
+      findGroupCompact(narrowToolbar) &&
+      narrowToolbar.groupsInside &&
+      narrowToolbar.toolbarScrollWidth <= narrowToolbar.toolbarClientWidth &&
+      narrowToolbar.refreshVisible &&
+      narrowToolbar.themeVisible,
+    JSON.stringify(narrowToolbar),
+  );
+  win.setSize(1400, 900);
+  await sleep(250);
   await clickText(".menubar-title", "View");
   check(
     "Next and Previous Difference are no longer menu items",
@@ -594,7 +741,7 @@ async function run() {
   check(
     "editing clears the outline once the comparison updates",
     await waitFor(
-      `document.querySelectorAll('.diff-landed').length === 0 && !document.querySelector('.stats strong')?.innerText.includes(' of ')`,
+      `document.querySelectorAll('.diff-landed').length === 0 && !document.querySelector('.diff-count')?.innerText.includes(' of ')`,
     ),
   );
   check(
@@ -848,7 +995,7 @@ async function run() {
   await open(launch(join(F, "plain.txt"), join(F, "bom-crlf.txt")).url);
   check(
     "identical text in different encodings and line endings says so",
-    (await stats())?.startsWith("Identical text; encoding and line endings differ"),
+    (await diffCount()) === "Identical text; encoding and line endings differ",
     await stats(),
   );
   check(
@@ -873,7 +1020,8 @@ async function run() {
   check(
     "the final newline starts an empty line 4 on the left, as in an editor",
     (await delRows()) === "4" &&
-      (await stats())?.startsWith("1 difference 0 modified 0 inserted 1 deleted"),
+      (await diffCount()) === "1" &&
+      (await stats())?.startsWith("0 modified 0 inserted 1 deleted"),
     `${await delRows()} / ${await stats()}`,
   );
   check(
@@ -898,7 +1046,7 @@ async function run() {
   await clickEl('[aria-label="Copy to right"]');
   check(
     "copying it across makes them identical",
-    await waitFor(`document.querySelector('.stats strong')?.innerText === 'Identical'`),
+    await waitFor(`document.querySelector('.diff-count')?.innerText === 'Identical'`),
     await stats(),
   );
   await clickText(".menubar-title", "File");
@@ -911,7 +1059,7 @@ async function run() {
   await menu("Edit", "Undo");
   check(
     "undo takes it away again",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === '1'`)) &&
       (await fileStatus("b"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("b")}`,
   );
@@ -926,14 +1074,14 @@ async function run() {
   await key("Backspace");
   check(
     "Backspace on the empty line removes the newline, as in an editor",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === 'Identical'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === 'Identical'`)) &&
       (await fileStatus("a"))?.includes("No newline at end"),
     `${await stats()} / ${await fileStatus("a")}`,
   );
   await menu("Edit", "Undo");
   check(
     "and undo puts it back, unedited",
-    (await waitFor(`document.querySelector('.stats strong')?.innerText === '1 difference'`)) &&
+    (await waitFor(`document.querySelector('.diff-count')?.innerText === '1'`)) &&
       !(await js(`!!document.querySelector('.pane-header .edited')`)),
   );
 
@@ -970,7 +1118,7 @@ async function run() {
   );
   check(
     "leaving one real difference",
-    (await stats())?.startsWith("1 difference 1 modified"),
+    (await diffCount()) === "1" && (await stats())?.startsWith("1 modified"),
     await stats(),
   );
   check(
@@ -1009,7 +1157,7 @@ async function run() {
     "typing, Backspace, Save and Undo do nothing",
     !(await js(`!!document.querySelector('.pane-header .edited')`)) &&
       readFileSync(join(F, "pretty.json"), "utf8") === rightBefore &&
-      (await stats())?.startsWith("1 difference"),
+      (await diffCount()) === "1",
   );
   check(
     "the merge arrows are disabled, saying why",
@@ -1108,7 +1256,7 @@ async function run() {
   check(
     "Prettify after saving shows the saved text",
     await waitFor(
-      `document.querySelector('.file-status-a')?.innerText.includes('(prettified)') && [...document.querySelectorAll('.pane-a .txt')].some((t) => t.innerText.includes('"extra": true')) && document.querySelector('.stats')?.innerText.startsWith('Identical')`,
+      `document.querySelector('.file-status-a')?.innerText.includes('(prettified)') && [...document.querySelectorAll('.pane-a .txt')].some((t) => t.innerText.includes('"extra": true')) && document.querySelector('.diff-count')?.innerText === 'Identical'`,
     ),
     await stats(),
   );
@@ -1116,7 +1264,7 @@ async function run() {
   check(
     "and turning it off shows the saved text too",
     await waitFor(
-      `!document.querySelector('.prettify-bar') && document.querySelector('.stats')?.innerText.startsWith('Identical') && document.querySelector('.pane-a .txt')?.innerText.includes('"extra":true')`,
+      `!document.querySelector('.prettify-bar') && document.querySelector('.diff-count')?.innerText === 'Identical' && document.querySelector('.pane-a .txt')?.innerText.includes('"extra":true')`,
     ),
     await stats(),
   );
@@ -1428,6 +1576,39 @@ async function run() {
       `!!document.querySelector('.diff-view') && document.querySelector('.pane-a .txt')?.innerText === 'aaaa'`,
     ),
   );
+  win.setSize(1180, 900);
+  await sleep(250);
+  const foldersToolbar = await toolbarLayout();
+  check(
+    "Folders button stays visible and the toolbar stays on one row at 1180px",
+    foldersToolbar.foldersButton?.title === "Back to the folder comparison" &&
+      foldersToolbar.foldersButton.left >= foldersToolbar.primary.left &&
+      foldersToolbar.foldersButton.right <= foldersToolbar.primary.right &&
+      Math.abs(foldersToolbar.primary.center - foldersToolbar.differences.center) <= 2 &&
+      Math.abs(foldersToolbar.differences.center - foldersToolbar.find.center) <= 2 &&
+      Math.abs(foldersToolbar.find.center - foldersToolbar.utilities.center) <= 2 &&
+      findGroupCompact(foldersToolbar) &&
+      foldersToolbar.groupsInside &&
+      foldersToolbar.toolbarScrollWidth <= foldersToolbar.toolbarClientWidth,
+    JSON.stringify(foldersToolbar),
+  );
+  win.setSize(760, 900);
+  await sleep(250);
+  const narrowFoldersToolbar = await toolbarLayout();
+  check(
+    "Folders button stays visible when the toolbar wraps at 760px",
+    narrowFoldersToolbar.foldersButton?.width > 0 &&
+      narrowFoldersToolbar.foldersButton.left >= narrowFoldersToolbar.toolbar.left &&
+      narrowFoldersToolbar.foldersButton.right <= narrowFoldersToolbar.toolbar.right &&
+      findGroupCompact(narrowFoldersToolbar) &&
+      narrowFoldersToolbar.groupsInside &&
+      narrowFoldersToolbar.toolbarScrollWidth <= narrowFoldersToolbar.toolbarClientWidth &&
+      narrowFoldersToolbar.refreshVisible &&
+      narrowFoldersToolbar.themeVisible,
+    JSON.stringify(narrowFoldersToolbar),
+  );
+  win.setSize(1400, 900);
+  await sleep(250);
   writeFileSync(join(R, "brand-new.txt"), "new\n"); // now on both sides, the same
   await sleep(2000);
   await clickText(".toolbar button", "← Folders");
