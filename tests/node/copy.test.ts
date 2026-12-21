@@ -12,12 +12,14 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { cp } from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { copyEntry } from "../../src/node/folders";
 import type { CopyProgress } from "../../src/shared/api";
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 function roots() {
   const base = mkdtempSync(join(tmpdir(), "delta-copy-"));
@@ -125,13 +127,106 @@ describe("copying (parallel, staged, cancellable)", () => {
     expect(noStaging(right)).toBe(true);
   });
 
+  it("keeps destination-only ignored items at their paths while replacing visible contents", async () => {
+    const { left, right } = roots();
+    const source = join(left, "pack");
+    const target = join(right, "pack");
+    const git = join(target, "old", ".git");
+    mkdirSync(source);
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(source, "new.txt"), "new");
+    writeFileSync(join(target, "old", "visible.txt"), "old");
+    writeFileSync(join(git, "HEAD"), "destination history");
+    writeFileSync(join(target, ".DS_Store"), "destination metadata");
+    const gitInode = statSync(git).ino;
+
+    expect(
+      await copyEntry({ leftRoot: left, rightRoot: right, relPath: "pack", from: "left" }),
+    ).toEqual({ ok: true });
+    expect(readFileSync(join(git, "HEAD"), "utf8")).toBe("destination history");
+    expect(statSync(git).ino).toBe(gitInode);
+    expect(readFileSync(join(target, ".DS_Store"), "utf8")).toBe("destination metadata");
+    expect(readFileSync(join(target, "new.txt"), "utf8")).toBe("new");
+    expect(existsSync(join(target, "old", "visible.txt"))).toBe(false);
+    expect(noStaging(right)).toBe(true);
+  });
+
+  it("does not copy source-only ignored items or overwrite the destination's different ones", async () => {
+    const { left, right } = roots();
+    for (const [side, text] of [
+      [left, "left"],
+      [right, "right"],
+    ]) {
+      mkdirSync(join(side, "pack", "nested", ".git"), { recursive: true });
+      writeFileSync(join(side, "pack", "nested", ".git", "HEAD"), text);
+    }
+    writeFileSync(join(left, "pack", ".DS_Store"), "source metadata");
+
+    expect(
+      await copyEntry({ leftRoot: left, rightRoot: right, relPath: "pack", from: "left" }),
+    ).toEqual({ ok: true });
+    expect(readFileSync(join(right, "pack", "nested", ".git", "HEAD"), "utf8")).toBe("right");
+    expect(readFileSync(join(left, "pack", "nested", ".git", "HEAD"), "utf8")).toBe("left");
+    expect(existsSync(join(right, "pack", ".DS_Store"))).toBe(false);
+  });
+
+  it.each(["pack", "pack/nested"])(
+    "stops if a file at %s would displace ignored items",
+    async (file) => {
+      const { left, right } = roots();
+      if (file.includes("/")) mkdirSync(join(left, "pack"));
+      writeFileSync(join(left, file), "source file");
+      const git = join(right, "pack", "nested", ".git");
+      mkdirSync(git, { recursive: true });
+      writeFileSync(join(git, "HEAD"), "keep me");
+
+      expect(
+        await copyEntry({ leftRoot: left, rightRoot: right, relPath: "pack", from: "left" }),
+      ).toMatchObject({ ok: false, message: expect.stringMatching(/ignored/) });
+      expect(readFileSync(join(git, "HEAD"), "utf8")).toBe("keep me");
+      expect(noStaging(right)).toBe(true);
+    },
+  );
+
+  it("puts moved ignored entries back if installing the replacement fails", async () => {
+    const { left, right } = roots();
+    const source = join(left, "pack");
+    const target = join(right, "pack");
+    const git = join(target, ".git");
+    mkdirSync(source);
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(source, "new.txt"), "new");
+    writeFileSync(join(target, "old.txt"), "old");
+    writeFileSync(join(git, "HEAD"), "original history");
+    const rename = (await vi.importActual<typeof fs>("node:fs/promises")).rename;
+    const instrumented = vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+      if (String(from).includes(".delta-copy-") && to === target)
+        throw new Error("test: destination stopped accepting the replacement");
+      return rename(from, to);
+    });
+    try {
+      expect(
+        await copyEntry({ leftRoot: left, rightRoot: right, relPath: "pack", from: "left" }),
+      ).toMatchObject({
+        ok: false,
+        message: "test: destination stopped accepting the replacement",
+      });
+    } finally {
+      instrumented.mockRestore();
+    }
+    expect(readFileSync(join(git, "HEAD"), "utf8")).toBe("original history");
+    expect(readFileSync(join(target, "old.txt"), "utf8")).toBe("old");
+    expect(existsSync(join(target, "new.txt"))).toBe(false);
+    expect(noStaging(right)).toBe(true);
+  });
+
   it("copies a tree of many small files faster than one file at a time", async () => {
     const { left, right, base } = roots();
     bigTree(join(left, "many"), 2000);
     // Warm the cache so both runs read the same way.
     cpSync(join(left, "many"), join(base, "warm"), { recursive: true });
     let t = performance.now();
-    await cp(join(left, "many"), join(base, "sequential"), {
+    await fs.cp(join(left, "many"), join(base, "sequential"), {
       recursive: true,
       preserveTimestamps: true,
       verbatimSymlinks: true,

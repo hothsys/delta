@@ -626,8 +626,8 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
 }
 
 /**
- * What replacing a folder will do, for the confirmation: the destination will match the source,
- * and anything only on the destination side is deleted, named so it's never a surprise.
+ * What replacing a folder will do: visible contents match the source. Ignored entries
+ * stay in place, so a folder holding them can remain even when its visible contents go.
  */
 function replaceFolderDetail(node: FolderNode, from: TreeSide): string {
   const to = from === "left" ? "right" : "left";
@@ -636,7 +636,7 @@ function replaceFolderDetail(node: FolderNode, from: TreeSide): string {
     for (const c of n.children ?? []) {
       const inSource = from === "left" ? c.left : c.right;
       const inTarget = from === "left" ? c.right : c.left;
-      // A folder only on the target goes with everything in it; list the folder, not its contents.
+      // List the visible folder once, rather than listing all its visible descendants.
       if (inTarget && !inSource)
         onlyOnTarget.push(
           c.relPath.slice(node.relPath.length + 1) + (inTarget.kind === "dir" ? "/" : ""),
@@ -645,12 +645,14 @@ function replaceFolderDetail(node: FolderNode, from: TreeSide): string {
     }
   };
   walk(node);
-  const match = `Afterwards the ${to} folder matches the ${from} one exactly; changed files are overwritten.`;
+  const match = `Changed files on the ${to} will be overwritten. Ignored items stay in place, along with any folders needed to hold them.`;
   if (onlyOnTarget.length === 0) return match;
   const shown =
     onlyOnTarget.slice(0, 5).join(", ") +
     (onlyOnTarget.length > 5 ? ` and ${onlyOnTarget.length - 5} more` : "");
   const items =
-    onlyOnTarget.length === 1 ? "This item is" : `These ${onlyOnTarget.length} items are`;
+    onlyOnTarget.length === 1
+      ? "This visible item is"
+      : `These ${onlyOnTarget.length} visible items are`;
   return `${match} ${items} only on the ${to} and will be deleted: ${shown}.`;
 }
