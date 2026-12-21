@@ -7,7 +7,6 @@ logs/
 
 # Local agent instructions (not tracked)
 SPEC.md
-AGENTS.md
 CLAUDE.md
 
 # Local environment, signing material and diagnostic logs
