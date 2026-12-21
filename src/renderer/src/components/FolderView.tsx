@@ -62,6 +62,8 @@ interface FolderViewProps {
   onRescan: () => void;
   compareMode: FolderCompareMode;
   onCompareModeChange: (mode: FolderCompareMode) => void;
+  ignoredFolderNames: string[];
+  onIgnoredFolderNamesChange: (names: string[]) => void;
   /** Live counters while a comparison runs. */
   progress: FolderProgress | null;
   onCancel: () => void;
@@ -253,6 +255,9 @@ export function FolderView(props: FolderViewProps) {
           onChange={props.onCompareModeChange}
           autoUpdate={props.autoUpdate}
           onAutoUpdateChange={props.onAutoUpdateChange}
+          ignoredFolderNames={props.ignoredFolderNames}
+          onIgnoredFolderNamesChange={props.onIgnoredFolderNamesChange}
+          ignoreEditDisabled={!!props.copying}
         />
         <button
           type="button"

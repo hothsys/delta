@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { compareFolders, copyEntry, filesEqual } from "../../src/node/folders";
+import { compareEntries, compareFolders, copyEntry, filesEqual } from "../../src/node/folders";
 import type { FolderNode } from "../../src/shared/api";
 
 function tree(root: string, files: Record<string, string>) {
@@ -62,6 +62,43 @@ beforeEach(() => {
 });
 
 describe("compareFolders", () => {
+  it("uses the same opt-in exact folder names for full and incremental comparisons", async () => {
+    tree(left, {
+      "src/cache/left.txt": "x",
+      "src/upper/Cache/kept.txt": "y",
+      cache: "a normal file",
+    });
+    tree(right, { "src/cache/right.txt": "z", "docs/cache/results.txt": "generated" });
+    const baseline = await compareFolders(left, right);
+    if (!baseline.ok) throw new Error(baseline.message);
+    expect(statuses(baseline.root)).toHaveProperty(["src/cache/left.txt"], "left-only");
+    const ignored = await compareFolders(left, right, "contents", {
+      ignoredFolderNames: ["cache"],
+    });
+    if (!ignored.ok) throw new Error(ignored.message);
+    const result = statuses(ignored.root);
+    expect(result["src/cache"]).toBeUndefined();
+    expect(result["docs/cache"]).toBeUndefined();
+    expect(result["src/upper/Cache/kept.txt"]).toBe("left-only");
+    expect(result.cache).toBe("left-only");
+    expect(result[".git"]).toBeUndefined();
+    const updates = await compareEntries(
+      left,
+      right,
+      ["src/cache", "src/cache/left.txt", "cache"],
+      "contents",
+      ["cache"],
+    );
+    expect(updates).toMatchObject({
+      ok: true,
+      updates: [
+        { relPath: "src/cache", node: null },
+        { relPath: "src/cache/left.txt", node: null },
+        { relPath: "cache", node: { status: "left-only" } },
+      ],
+    });
+  });
+
   it("classifies every entry and rolls folder status up", async () => {
     const r = await compareFolders(left, right);
     if (!r.ok) throw new Error(r.message);
@@ -302,5 +339,52 @@ describe("copyEntry", () => {
       from: "left",
     });
     expect(r).toMatchObject({ ok: false });
+  });
+});
+
+describe("copying with custom folder ignores", () => {
+  it("skips source ignores and keeps destination ignores including in a destination-only parent", async () => {
+    tree(left, {
+      "pack/new.txt": "new",
+      "pack/cache/source": "don't copy",
+      "pack/src/cache": "regular file",
+    });
+    tree(right, {
+      "pack/cache/destination": "keep",
+      "pack/old/cache/destination": "also keep",
+      "pack/old/old.txt": "remove",
+    });
+    const request = {
+      leftRoot: left,
+      rightRoot: right,
+      relPath: "pack",
+      from: "left" as const,
+      ignoredFolderNames: ["cache"],
+    };
+    expect(await copyEntry(request)).toEqual({ ok: true });
+    expect(readFileSync(join(right, "pack/cache/destination"), "utf8")).toBe("keep");
+    expect(readFileSync(join(right, "pack/old/cache/destination"), "utf8")).toBe("also keep");
+    expect(readFileSync(join(right, "pack/src/cache"), "utf8")).toBe("regular file");
+    expect(existsSync(join(right, "pack/cache/source"))).toBe(false);
+    expect(existsSync(join(right, "pack/old/old.txt"))).toBe(false);
+    expect(await copyEntry({ ...request, relPath: "pack/cache" })).toMatchObject({ ok: false });
+    expect(await copyEntry({ ...request, relPath: "pack/cache/source" })).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("refuses a file colliding with an ignored destination folder and changes nothing", async () => {
+    tree(left, { "pack/cache": "a file" });
+    tree(right, { "pack/cache/important": "do not lose", "pack/old.txt": "also keep" });
+    const request = {
+      leftRoot: left,
+      rightRoot: right,
+      from: "left" as const,
+      ignoredFolderNames: ["cache"],
+    };
+    expect(await copyEntry({ ...request, relPath: "pack/cache" })).toMatchObject({ ok: false });
+    expect(await copyEntry({ ...request, relPath: "pack" })).toMatchObject({ ok: false });
+    expect(readFileSync(join(right, "pack/cache/important"), "utf8")).toBe("do not lose");
+    expect(readFileSync(join(right, "pack/old.txt"), "utf8")).toBe("also keep");
   });
 });

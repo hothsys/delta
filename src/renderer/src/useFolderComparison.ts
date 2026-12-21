@@ -10,6 +10,7 @@ import type {
   LoadedFile,
   ReadResult,
 } from "../../shared/api";
+import { folderIgnoreNames } from "../../shared/folderIgnores";
 import type { MenuItem } from "./components/ContextMenu";
 import type { TreeSide } from "./components/FolderView";
 import type { NoticeState } from "./components/Notice";
@@ -21,6 +22,7 @@ import { fromFile, newSourceId, type Source, sideName } from "./useComparison";
 
 const SCAN_CANCELLED = "The folder comparison was cancelled.";
 const FOLDER_MODE_KEY = "delta.folderCompareBy";
+const FOLDER_IGNORES_KEY = "delta.ignoredFolderNames";
 const FOLDER_AUTO_UPDATE_KEY = "delta.folderAutoUpdate";
 /** Without watching, folders are rescanned at most this often (and less, for slow scans). */
 const FOLDER_POLL_MS = 30_000;
@@ -54,6 +56,8 @@ export interface AppFolderComparison {
   folderRefreshing: boolean;
   folderProgress: FolderProgress | null;
   folderMode: FolderCompareMode;
+  ignoredFolderNames: string[];
+  changeIgnoredFolderNames: (names: string[]) => void;
   expanded: Set<string>;
   setExpanded: Dispatch<SetStateAction<Set<string>>>;
   hideSame: boolean;
@@ -124,6 +128,13 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     const saved = localStorage.getItem(FOLDER_MODE_KEY);
     return saved === "size-date" || saved === "date" ? saved : "contents";
   });
+  const [ignoredFolderNames, setIgnoredFolderNames] = useState<string[]>(() => {
+    try {
+      return folderIgnoreNames(JSON.parse(localStorage.getItem(FOLDER_IGNORES_KEY) ?? "[]"));
+    } catch {
+      return [];
+    }
+  });
   /** A file chosen with "Select for comparison", waiting for the file to compare it with. */
   const [picked, setPicked] = useState<{
     side: TreeSide;
@@ -141,7 +152,12 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
   const scanId = useRef(0);
 
   /** Compares the folders. `quiet` keeps the current list on screen until the new result arrives. */
-  const rescan = async (r = roots, mode = folderMode, quiet = false) => {
+  const rescan = async (
+    r = roots,
+    mode = folderMode,
+    quiet = false,
+    names = ignoredFolderNames,
+  ) => {
     if (!r) return;
     const id = ++scanId.current;
     folderStale.current = false;
@@ -151,7 +167,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     setNotice((n) => (n?.text === SCAN_CANCELLED ? null : n));
     let result: FolderCompareResult;
     try {
-      result = await api.compareFolders(r.left, r.right, mode);
+      result = await api.compareFolders(r.left, r.right, mode, names);
     } catch (err) {
       // The request itself failed (the server stopped, say): never leave "Comparing…" up.
       log.error("folders", "The folder comparison request failed", {}, err);
@@ -198,6 +214,19 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     setFolderMode(mode);
     localStorage.setItem(FOLDER_MODE_KEY, mode);
     void rescan(roots, mode);
+  };
+
+  const changeIgnoredFolderNames = (names: string[]) => {
+    if (copying !== null || JSON.stringify(names) === JSON.stringify(ignoredFolderNames)) return;
+    setIgnoredFolderNames(names);
+    localStorage.setItem(FOLDER_IGNORES_KEY, JSON.stringify(names));
+    setFolderResult(null);
+    setSelected(null);
+    setPicked(null);
+    setFolderMenu(null);
+    setNotice(null);
+    pendingChanges.current = { paths: new Set(), overflow: false };
+    void rescan(roots, folderMode, false, names);
   };
 
   const showFolders = async (r: { left: string; right: string }, fresh = true) => {
@@ -311,6 +340,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
         leftRoot: roots.left,
         rightRoot: roots.right,
         relPath: node.relPath,
+        ignoredFolderNames,
         from,
       });
     } finally {
@@ -484,7 +514,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     if (!roots || !autoUpdate || !folderScanned) return;
     let current = true;
     void api
-      .watchFolders(roots)
+      .watchFolders({ ...roots, ignoredFolderNames })
       .then((r) => {
         if (!current) return;
         watchingFolders.current = r.ok;
@@ -499,7 +529,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
       watchingFolders.current = false;
       void api.watchFolders(null).catch(() => {});
     };
-  }, [roots, autoUpdate, folderScanned]);
+  }, [roots, autoUpdate, folderScanned, ignoredFolderNames]);
 
   /** Applies the outside changes collected so far, unless a scan or another update is running. */
   const applyFolderChanges = async () => {
@@ -518,7 +548,13 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     const id = scanId.current;
     let scanAgain = false;
     try {
-      const r = await api.compareFolderEntries(roots.left, roots.right, entries, folderMode);
+      const r = await api.compareFolderEntries(
+        roots.left,
+        roots.right,
+        entries,
+        folderMode,
+        ignoredFolderNames,
+      );
       // A full scan started meanwhile covers these changes.
       if (id !== scanId.current) return;
       const base = latestFolderResult.current;
@@ -595,6 +631,8 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     folderRefreshing,
     folderProgress,
     folderMode,
+    ignoredFolderNames,
+    changeIgnoredFolderNames,
     expanded,
     setExpanded,
     hideSame,

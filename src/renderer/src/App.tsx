@@ -565,7 +565,7 @@ export function App() {
       case "select-all":
         return view.current?.selectAll();
       case "find": {
-        if (document.querySelector(".modal-backdrop")) return;
+        if (document.querySelector(".modal-backdrop, dialog[open]")) return;
         findInput.current?.focus();
         findInput.current?.select();
         return;
@@ -787,7 +787,7 @@ export function App() {
         !target.classList.contains("input-proxy");
       if (inField && (command === "undo" || command === "redo" || command === "select-all")) return;
       // Let the browser provide its own Find when Delta cannot handle the shortcut.
-      const modalOpen = !!document.querySelector(".modal-backdrop");
+      const modalOpen = !!document.querySelector(".modal-backdrop, dialog[open]");
       if (command === "find" && (modalOpen || !isCommandEnabled.current(command))) return;
       e.preventDefault();
       // A held key repeats; only editing and navigation should.
@@ -880,6 +880,8 @@ export function App() {
           }}
           compareMode={folders.folderMode}
           onCompareModeChange={folders.changeFolderMode}
+          ignoredFolderNames={folders.ignoredFolderNames}
+          onIgnoredFolderNamesChange={folders.changeIgnoredFolderNames}
           progress={folders.folderProgress}
           onCancel={() => {
             log.info("folders", "Cancel pressed");

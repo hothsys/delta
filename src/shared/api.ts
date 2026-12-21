@@ -217,6 +217,7 @@ export interface CopyRequest {
   leftRoot: string;
   rightRoot: string;
   relPath: string;
+  ignoredFolderNames?: string[];
   /** Copy direction: from the left tree into the right one, or the reverse. */
   from: "left" | "right";
 }
@@ -342,6 +343,7 @@ export interface DeltaApi {
     left: string,
     right: string,
     mode: FolderCompareMode,
+    ignoredFolderNames?: string[],
   ): Promise<FolderCompareResult>;
   onFolderProgress(listener: (progress: FolderProgress) => void): () => void;
   /** Stops the running comparison; its promise resolves with `cancelled: true`. */
@@ -353,7 +355,7 @@ export interface DeltaApi {
   cancelCopy(): Promise<void>;
   /** Watches both roots for outside changes (replacing any earlier watch); null stops watching. */
   watchFolders(
-    roots: { left: string; right: string } | null,
+    roots: { left: string; right: string; ignoredFolderNames?: string[] } | null,
   ): Promise<{ ok: true } | { ok: false; message: string }>;
   onFolderChanged(listener: (change: FolderChange) => void): () => void;
   /** Re-compares just these entries (after outside changes), for patching the shown tree. */
@@ -362,6 +364,7 @@ export interface DeltaApi {
     right: string,
     relPaths: string[],
     mode: FolderCompareMode,
+    ignoredFolderNames?: string[],
   ): Promise<FolderEntriesResult>;
   /** The most recent comparisons, newest first, with each path's current availability. */
   recentComparisons(): Promise<RecentList>;

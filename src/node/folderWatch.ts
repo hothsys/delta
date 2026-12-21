@@ -1,7 +1,8 @@
-import { type FSWatcher, statSync, watch } from "node:fs";
+import { type FSWatcher, lstatSync, statSync, watch } from "node:fs";
+import { join } from "node:path";
 import type { FolderChange } from "../shared/api";
+import { folderIgnoreNames, ignoresAncestors, ignoresEntry } from "../shared/folderIgnores";
 import { errorMessage } from "./files";
-import { IGNORED_NAMES } from "./folders";
 import { log } from "./log";
 
 /**
@@ -49,7 +50,12 @@ const closeHooked = new WeakSet<FolderChangeSubscriber>();
  * returns. Returns null when watching started, or why it couldn't (a network share, the Linux
  * limit on watched folders…); the caller falls back to rescanning.
  */
-export function watchFolders(owner: FolderChangeSubscriber, roots: string[] | null): string | null {
+export function watchFolders(
+  owner: FolderChangeSubscriber,
+  roots: string[] | null,
+  ignoredFolderNames?: string[],
+): string | null {
+  const ignored = new Set(folderIgnoreNames(ignoredFolderNames));
   active.get(owner)?.();
   active.delete(owner);
   if (!roots) return null;
@@ -137,15 +143,24 @@ export function watchFolders(owner: FolderChangeSubscriber, roots: string[] | nu
     owner.send(change);
   };
 
-  const noted = (filename: string | null) => {
+  const noted = (root: string, event: string, filename: string | null) => {
     // null: the system couldn't say what changed. "": the root itself was moved or deleted,
     // which Linux reports nameless (and the old watch then goes silent), so the batch must
     // reach checkRoots for the root's new state to be found and watched again.
     if (filename === null || filename === "") overflow = true;
     else {
       const parts = filename.split(/[\\/]/).filter(Boolean);
-      if (parts.length === 0 || parts.some((p) => IGNORED_NAMES.has(p) || isDeltaScratch(p)))
-        return;
+      if (!parts.length || parts.some(isDeltaScratch) || ignoresAncestors(parts, ignored)) return;
+      const name = parts[parts.length - 1];
+      if (ignoresEntry(name, false, ignored)) return;
+      if (event !== "rename" && ignored.has(name)) {
+        try {
+          if (lstatSync(join(root, ...parts)).isDirectory()) return;
+        } catch {
+          // A disappeared entry might have been a visible file with the same name.
+          // Recompare the entry; changes *inside* ignored folders never get here.
+        }
+      }
       pending.add(parts.join("/"));
       if (pending.size > MAX_BATCH_PATHS) overflow = true;
     }
@@ -161,8 +176,8 @@ export function watchFolders(owner: FolderChangeSubscriber, roots: string[] | nu
 
   /** Throws if the system won't watch the folder; later errors stop watching altogether. */
   function startWatcher(r: (typeof watched)[number]) {
-    const w = watch(r.path, { recursive: true, persistent: false }, (_event, filename) =>
-      noted(filename === null ? null : String(filename)),
+    const w = watch(r.path, { recursive: true, persistent: false }, (event, filename) =>
+      noted(r.path, event, filename === null ? null : String(filename)),
     );
     w.on("error", (err) => {
       if (r.watcher !== w) return;

@@ -1969,3 +1969,39 @@ body {
   margin: 4px 6px;
   background: var(--border);
 }
+
+.folder-ignores-dialog {
+  padding: 0;
+}
+
+.folder-ignores-dialog:not([open]) {
+  display: none;
+}
+
+.folder-ignores-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.folder-ignores-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0 18px 16px;
+}
+
+.folder-ignores-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  max-height: 40vh;
+  padding: 8px;
+  color: var(--fg);
+  background: var(--control-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: 13px var(--code-font);
+}
+
+.folder-ignores-fields p {
+  margin: 0;
+  color: var(--fg);
+}

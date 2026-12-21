@@ -40,7 +40,7 @@ export function createHttpApi(): DeltaApi {
   const folderListeners = new Set<(change: FolderChange) => void>();
   const copyListeners = new Set<(progress: CopyProgress) => void>();
   /** The folders last asked to be watched, re-sent when the stream reconnects. */
-  let watchedFolders: { left: string; right: string } | null = null;
+  let watchedFolders: Parameters<DeltaApi["watchFolders"]>[0] = null;
   let stream: Promise<void> | null = null;
   /** The paths last asked to be watched, re-sent when the stream reconnects. */
   let watched: string[] = [];
@@ -133,10 +133,10 @@ export function createHttpApi(): DeltaApi {
     // No native menu here: the in-page menu bar and shortcuts (MenuBar, App) run commands directly.
     onCommand: () => () => {},
     openFolderDialog: (title) => pick({ mode: "folder", title }),
-    compareFolders: async (left, right, mode) => {
+    compareFolders: async (left, right, mode, ignoredFolderNames) => {
       // Progress arrives over the event stream, so make sure it is connected first.
       await openStream();
-      return post("/api/compare-folders", { left, right, mode, client });
+      return post("/api/compare-folders", { left, right, mode, ignoredFolderNames, client });
     },
     onFolderProgress: (listener) => {
       void openStream();
@@ -169,8 +169,8 @@ export function createHttpApi(): DeltaApi {
       folderListeners.add(listener);
       return () => folderListeners.delete(listener);
     },
-    compareFolderEntries: (left, right, paths, mode) =>
-      post("/api/compare-entries", { left, right, paths, mode }),
+    compareFolderEntries: (left, right, paths, mode, ignoredFolderNames) =>
+      post("/api/compare-entries", { left, right, paths, mode, ignoredFolderNames }),
     recentComparisons: () => post("/api/recents/list"),
     rememberComparison: async (kind, left, right) => {
       await post("/api/recents/remember", { kind, left, right });

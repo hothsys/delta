@@ -19,6 +19,7 @@ import type {
   LaunchRequest,
   SaveRequest,
 } from "../shared/api";
+import { folderIgnoreNames } from "../shared/folderIgnores";
 import { openExternally } from "./open";
 import { checkApiRequest, checkHost, checkStreamRequest, type Rejection } from "./security";
 
@@ -55,6 +56,14 @@ const KEEPALIVE_MS = 25_000;
 const MAX_LAUNCHES = 50;
 
 class BadRequest extends Error {}
+
+function readFolderIgnores(value: unknown): string[] {
+  try {
+    return folderIgnoreNames(value);
+  } catch (err) {
+    throw new BadRequest(err instanceof Error ? err.message : "Invalid ignored folder names.");
+  }
+}
 
 const str = (v: unknown, name: string): string => {
   if (typeof v !== "string") throw new BadRequest(`"${name}" must be a string.`);
@@ -165,6 +174,7 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
           oneOf<FolderCompareMode>(b.mode, "mode", ["contents", "size-date", "date"]),
           {
             signal: controller.signal,
+            ignoredFolderNames: readFolderIgnores(b.ignoredFolderNames),
             onProgress: (p) => streams.get(client)?.emit("folder-progress", p),
           },
         );
@@ -181,6 +191,7 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
         leftRoot: str(b.leftRoot, "leftRoot"),
         rightRoot: str(b.rightRoot, "rightRoot"),
         relPath: str(b.relPath, "relPath"),
+        ignoredFolderNames: readFolderIgnores(b.ignoredFolderNames),
         from: oneOf(b.from, "from", ["left", "right"]),
       };
       const client = typeof b.client === "string" ? b.client : "";
@@ -256,6 +267,7 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
       const failed = watchFolders(
         subscriber,
         roots ? [str(roots.left, "roots.left"), str(roots.right, "roots.right")] : null,
+        readFolderIgnores(roots?.ignoredFolderNames),
       );
       return failed ? { ok: false, message: failed } : { ok: true };
     },
@@ -267,6 +279,7 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
         str(b.right, "right"),
         paths,
         oneOf<FolderCompareMode>(b.mode, "mode", ["contents", "size-date", "date"]),
+        readFolderIgnores(b.ignoredFolderNames),
       );
     },
     // The page's log entries, sent in batches.

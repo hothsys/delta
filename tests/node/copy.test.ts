@@ -188,6 +188,38 @@ describe("copying (parallel, staged, cancellable)", () => {
     },
   );
 
+  it("also keeps an ignored folder created while the replacement is being staged", async () => {
+    const { left, right } = roots();
+    const source = join(left, "pack");
+    const target = join(right, "pack");
+    mkdirSync(source);
+    mkdirSync(target);
+    writeFileSync(join(source, "new.txt"), "new");
+    const rename = (await vi.importActual<typeof fs>("node:fs/promises")).rename;
+    const instrumented = vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+      if (from === target && String(to).includes(".delta-old-")) {
+        mkdirSync(join(target, "cache"));
+        writeFileSync(join(target, "cache", "result"), "created while copying");
+      }
+      return rename(from, to);
+    });
+    try {
+      expect(
+        await copyEntry({
+          leftRoot: left,
+          rightRoot: right,
+          relPath: "pack",
+          from: "left",
+          ignoredFolderNames: ["cache"],
+        }),
+      ).toEqual({ ok: true });
+    } finally {
+      instrumented.mockRestore();
+    }
+    expect(readFileSync(join(target, "cache", "result"), "utf8")).toBe("created while copying");
+    expect(noStaging(right)).toBe(true);
+  });
+
   it("puts moved ignored entries back if installing the replacement fails", async () => {
     const { left, right } = roots();
     const source = join(left, "pack");

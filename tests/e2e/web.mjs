@@ -1338,6 +1338,68 @@ async function run() {
     "contents mode sees through equal size and date",
     (await rowStatus("tricky.txt")) === "different",
   );
+  mkdirSync(join(L, "generated"));
+  writeFileSync(join(L, "generated", "only.txt"), "generated content");
+  check(
+    "a new folder is visible with the default settings",
+    await waitFor(`
+    [...document.querySelectorAll('.folder-list .fname')].some((el) => el.textContent.includes('generated/'))
+  `),
+  );
+  const editFolderIgnores = async () => {
+    await clickEl(".toolbar .options-button");
+    await clickText(".options-menu button", "Ignored folders");
+    await requireReady(
+      "ignored folder editor has focus",
+      `
+      document.querySelector('dialog[open] #folder-ignores-names') === document.activeElement
+    `,
+    );
+  };
+  const setFolderNames = (value) =>
+    js(`(() => {
+    const input = document.querySelector('#folder-ignores-names');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await editFolderIgnores();
+  await setFolderNames("nested/path");
+  await clickEl("dialog[open] button[type=submit]");
+  check(
+    "the editor rejects paths without changing the settings",
+    await waitFor(`
+    document.querySelector('dialog[open] [role=alert]')?.textContent.includes('not paths')
+  `),
+  );
+  await setFolderNames("generated");
+  await clickEl("dialog[open] button[type=submit]");
+  check(
+    "applying an ignored folder hides it after rescanning",
+    await waitFor(`
+    document.querySelector('.toolbar .options-button')?.textContent.includes('1 ignored') &&
+    document.querySelectorAll('.folder-list .fname').length > 0 &&
+    ![...document.querySelectorAll('.folder-list .fname')].some((el) => el.textContent.includes('generated/'))
+  `),
+  );
+  await open(launch(L, R).url);
+  check(
+    "the folder ignore list persists after reopening",
+    await waitFor(`
+    document.querySelector('.toolbar .options-button')?.textContent.includes('1 ignored') &&
+    document.querySelectorAll('.folder-list .fname').length > 0 &&
+    ![...document.querySelectorAll('.folder-list .fname')].some((el) => el.textContent.includes('generated/'))
+  `),
+  );
+  await editFolderIgnores();
+  await setFolderNames("");
+  await clickEl("dialog[open] button[type=submit]");
+  check(
+    "clearing the list restores the original folder comparison",
+    await waitFor(`
+    [...document.querySelectorAll('.folder-list .fname')].some((el) => el.textContent.includes('generated/'))
+  `),
+  );
+  rmSync(join(L, "generated"), { recursive: true });
   await clickEl(".toolbar .options-button");
   await clickText(
     ".options-menu [role=menuitemradio], .options-menu button",

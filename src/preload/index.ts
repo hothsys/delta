@@ -24,7 +24,8 @@ const api: DeltaApi = {
   launchRequest: () => ipcRenderer.invoke("app:launch-request"),
   onCommand: (listener) => on<Command>("menu:command", listener),
   openFolderDialog: (title) => ipcRenderer.invoke("folder:open-dialog", title),
-  compareFolders: (left, right, mode) => ipcRenderer.invoke("folder:compare", left, right, mode),
+  compareFolders: (left, right, mode, ignoredFolderNames) =>
+    ipcRenderer.invoke("folder:compare", left, right, mode, ignoredFolderNames),
   onFolderProgress: (listener) => on<FolderProgress>("folder:progress", listener),
   cancelFolderCompare: () => ipcRenderer.invoke("folder:cancel"),
   copyEntry: (request) => ipcRenderer.invoke("folder:copy", request),
@@ -32,8 +33,8 @@ const api: DeltaApi = {
   cancelCopy: () => ipcRenderer.invoke("folder:copy-cancel"),
   watchFolders: (roots) => ipcRenderer.invoke("folder:watch", roots),
   onFolderChanged: (listener) => on<FolderChange>("folder:changed", listener),
-  compareFolderEntries: (left, right, relPaths, mode) =>
-    ipcRenderer.invoke("folder:compare-entries", left, right, relPaths, mode),
+  compareFolderEntries: (left, right, relPaths, mode, ignoredFolderNames) =>
+    ipcRenderer.invoke("folder:compare-entries", left, right, relPaths, mode, ignoredFolderNames),
   recentComparisons: () => ipcRenderer.invoke("recents:list"),
   rememberComparison: (kind, left, right) =>
     ipcRenderer.invoke("recents:remember", kind, left, right),
