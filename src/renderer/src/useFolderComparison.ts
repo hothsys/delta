@@ -651,6 +651,8 @@ function replaceFolderDetail(node: FolderNode, from: TreeSide): string {
     onlyOnTarget.slice(0, 5).join(", ") +
     (onlyOnTarget.length > 5 ? ` and ${onlyOnTarget.length - 5} more` : "");
   const items =
-    onlyOnTarget.length === 1 ? "This visible item is" : `These ${onlyOnTarget.length} visible items are`;
+    onlyOnTarget.length === 1
+      ? "This visible item is"
+      : `These ${onlyOnTarget.length} visible items are`;
   return `${match} ${items} only on the ${to} and will be deleted: ${shown}.`;
 }
