@@ -435,6 +435,11 @@ async function run() {
     ),
   );
   const s1 = await stats();
+  // Where the Find group sits while the count is a plain total ("3"): it must
+  // not move when the count gains a position ("1 of 3").
+  const findLeftBeforePosition = await js(
+    `document.querySelector('.find-nav').getBoundingClientRect().left`,
+  );
   check(
     "differences are counted",
     (await diffCount()) === "3" &&
@@ -610,6 +615,8 @@ async function run() {
         groupsInside: groups.every((g) => g.left >= toolbar.left && g.right <= toolbar.right),
         differenceLabel: document.querySelector('.diff-nav .toolbar-group-label')?.innerText,
         differenceCount: document.querySelector('.diff-count')?.innerText,
+        differenceCountBox: box('.diff-count'),
+        differenceNext: box('[aria-label="Next difference"]'),
         findLabel: document.querySelector('.find-nav .toolbar-group-label')?.innerText ?? null,
         findGroupLabel: document.querySelector('.find-nav').getAttribute('aria-label'),
         findPlaceholder: document.querySelector('.find-input').placeholder,
@@ -684,6 +691,7 @@ async function run() {
       wideToolbar.toolbarScrollWidth <= wideToolbar.toolbarClientWidth &&
       wideToolbar.differenceLabel === "Differences" &&
       wideToolbar.differenceCount === "1 of 3" &&
+      Math.abs(wideToolbar.find.left - findLeftBeforePosition) <= 1 &&
       findGroupCompact(wideToolbar) &&
       wideToolbar.statsBox.top >= wideToolbar.differences.bottom &&
       /1 modified 1 inserted 1 deleted 0 unimportant \d+ ms/.test(wideToolbar.statsText) &&
@@ -719,6 +727,34 @@ async function run() {
       narrowToolbar.themeVisible,
     JSON.stringify(narrowToolbar),
   );
+  // A huge count (hundreds of thousands) must not clip or push buttons out:
+  // the whole groups wrap instead. Simulate the widest text and its reserve.
+  await js(`(() => {
+    const count = document.querySelector('.diff-count');
+    count.textContent = '123456 of 123456';
+    count.style.minWidth = '16ch';
+    return true;
+  })()`);
+  await sleep(100);
+  const hugeCountToolbar = await toolbarLayout();
+  check(
+    "huge difference count wraps whole groups without clipping buttons",
+    hugeCountToolbar.differenceCount === "123456 of 123456" &&
+      hugeCountToolbar.differenceCountBox.width >= 100 &&
+      hugeCountToolbar.differenceNext.right <= hugeCountToolbar.differences.right &&
+      hugeCountToolbar.findNext.right <= hugeCountToolbar.find.right &&
+      hugeCountToolbar.groupsInside &&
+      hugeCountToolbar.toolbarScrollWidth <= hugeCountToolbar.toolbarClientWidth &&
+      hugeCountToolbar.refreshVisible &&
+      hugeCountToolbar.themeVisible,
+    JSON.stringify(hugeCountToolbar),
+  );
+  await js(`(() => {
+    const count = document.querySelector('.diff-count');
+    count.textContent = '1 of 3';
+    count.style.minWidth = '6ch';
+    return true;
+  })()`);
   win.setSize(1400, 900);
   await sleep(250);
   await clickText(".menubar-title", "View");
