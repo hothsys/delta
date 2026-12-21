@@ -516,9 +516,9 @@ export interface CopyOptions {
 
 /**
  * Copies a file or folder from one tree to the same place in the other, replacing what is
- * there. A folder copied onto a folder replaces it: afterwards the destination matches the
- * source exactly, so files and folders only on the destination side are gone (the renderer
- * has confirmed that, naming them). Symbolic links are copied as links, unchanged.
+ * there. A folder copied onto a folder replaces the visible contents. Ignored entries
+ * on the destination remain in place, and ignored entries on the source are not copied.
+ * Symbolic links are copied as links, unchanged.
  *
  * Nothing at the destination is touched until the copy is complete: everything is copied to a
  * hidden name beside it first, then swapped in. Cancelling, a failure partway or a full disk
@@ -531,8 +531,11 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
   let plan: CopyPlan | undefined;
   try {
     // The roots themselves are never copied: replacing one would reach outside it.
-    if (req.relPath.split("/").filter(Boolean).length === 0)
+    const parts = req.relPath.split("/").filter(Boolean);
+    if (parts.length === 0)
       return { ok: false, message: "Choose a file or folder inside the compared folders." };
+    if (parts.some((part) => IGNORED_NAMES.has(part)))
+      return { ok: false, message: "Ignored items are not copied." };
     const srcRoot = req.from === "left" ? req.leftRoot : req.rightRoot;
     const dstRoot = req.from === "left" ? req.rightRoot : req.leftRoot;
     const src = inside(srcRoot, req.relPath);
@@ -544,7 +547,7 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
     await mkdir(dirname(dst), { recursive: true });
     staging = join(dirname(dst), `.${basename(dst)}.delta-copy-${process.pid}-${Date.now()}`);
     await runCopy(plan, staging, req.relPath, t0, options);
-    await swapIn(staging, dst, d);
+    await swapIn(staging, dst, d, options.signal);
     staging = undefined;
     log.info("folders", "Copied", {
       from: src,
@@ -557,7 +560,9 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
     });
     return { ok: true };
   } catch (err) {
-    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+    // A failed rollback may leave original ignored entries in staging. Do not delete them.
+    if (staging && !(err instanceof RestoreFailed))
+      await rm(staging, { recursive: true, force: true }).catch(() => {});
     if (err instanceof Cancelled) {
       log.info("folders", "Copy cancelled", {
         relPath: req.relPath,
@@ -607,7 +612,7 @@ async function planCopy(src: string, top: Stats, signal?: AbortSignal): Promise<
       plan.bytes += st.size;
     } else if (st.isDirectory()) {
       plan.dirs.push({ rel, mode: st.mode & 0o7777, atime: st.atime, mtime: st.mtime });
-      const names = await readdir(abs);
+      const names = (await readdir(abs)).filter((name) => !IGNORED_NAMES.has(name));
       const stats = await Promise.all(names.map((n) => lstat(join(abs, n))));
       for (let i = 0; i < names.length; i++)
         await visit(join(abs, names[i]), rel ? `${rel}/${names[i]}` : names[i], stats[i]);
@@ -693,19 +698,82 @@ async function runCopy(
   report(true);
 }
 
+class RestoreFailed extends Error {}
+
+/** Find ignored entries without entering them or following any links. */
+async function ignoredEntries(dir: string, signal?: AbortSignal): Promise<string[][]> {
+  const result: string[][] = [];
+  const visit = async (parts: string[]): Promise<void> => {
+    if (signal?.aborted) throw new Cancelled();
+    for (const entry of await readdir(join(dir, ...parts), { withFileTypes: true })) {
+      const path = [...parts, entry.name];
+      if (IGNORED_NAMES.has(entry.name)) result.push(path);
+      else if (entry.isDirectory()) await visit(path);
+    }
+  };
+  await visit([]);
+  return result;
+}
+
+/** Prepare a place for an ignored item without writing through a staged link. */
+async function prepareIgnoredPath(staging: string, parts: string[]): Promise<void> {
+  const dirs = parts.slice(0, -1);
+  let parent = staging;
+  for (const name of dirs) {
+    parent = join(parent, name);
+    try {
+      await mkdir(parent);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      if (!(await lstat(parent)).isDirectory())
+        throw new Error("The replacement would displace ignored items. Nothing was changed.");
+    }
+  }
+  const target = await lstat(join(staging, ...parts)).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT") throw err;
+    return null;
+  });
+  if (target) throw new Error("The replacement would displace ignored items. Nothing was changed.");
+}
+
 /** Puts the finished copy in place of `dst`, putting the original back if that fails. */
-async function swapIn(staging: string, dst: string, existing: Stats | null): Promise<void> {
+async function swapIn(
+  staging: string,
+  dst: string,
+  existing: Stats | null,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new Cancelled();
   if (!existing) return rename(staging, dst);
-  // A file (or link) replacing a file (or link): one step, so there's no moment without it.
   const stagedIsDir = (await lstat(staging)).isDirectory();
+  // A file (or link) replacing a file (or link): one step, so there's no moment without it.
   if (!stagedIsDir && !existing.isDirectory()) return rename(staging, dst);
+  const ignored = existing.isDirectory() ? await ignoredEntries(dst, signal) : [];
+  if (ignored.length && !stagedIsDir)
+    throw new Error("The replacement would displace ignored items. Nothing was changed.");
+  for (const parts of ignored) await prepareIgnoredPath(staging, parts);
+  if (signal?.aborted) throw new Cancelled();
+
   const old = join(dirname(dst), `.${basename(dst)}.delta-old-${process.pid}-${Date.now()}`);
+  const moved: string[][] = [];
   await rename(dst, old);
   try {
+    // Move the destination's originals, rather than copying live metadata or opening it.
+    for (const parts of ignored) {
+      await rename(join(old, ...parts), join(staging, ...parts));
+      moved.push(parts);
+    }
     await rename(staging, dst);
   } catch (err) {
-    // Put the original back (Windows refuses to rename a folder something has open).
-    await rename(old, dst);
+    try {
+      for (const parts of moved.reverse())
+        await rename(join(staging, ...parts), join(old, ...parts));
+      await rename(old, dst);
+    } catch {
+      throw new RestoreFailed(
+        `Could not restore the original folder. Keep both ${old} and ${staging}.`,
+      );
+    }
     throw err;
   }
   await rm(old, { recursive: true, force: true });

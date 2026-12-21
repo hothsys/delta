@@ -64,6 +64,9 @@ writeFileSync(join(R, "right-only", "x.txt"), "x\n");
 writeFileSync(join(L, "sub", "nested.txt"), "one\n");
 writeFileSync(join(R, "sub", "nested.txt"), "two\n");
 writeFileSync(join(R, "sub", "right-extra.txt"), "only on the right\n");
+mkdirSync(join(R, "sub", ".git"));
+writeFileSync(join(R, "sub", ".git", "HEAD"), "destination history\n");
+writeFileSync(join(L, "sub", ".DS_Store"), "source metadata\n");
 // Same size and modified time, different content: only a contents comparison can tell.
 writeFileSync(join(L, "tricky.txt"), "aaaa\n");
 writeFileSync(join(R, "tricky.txt"), "bbbb\n");
@@ -1387,14 +1390,26 @@ async function run() {
     ),
     await js(`document.querySelector('.confirm-dialog')?.innerText`),
   );
+  check(
+    "the folder confirmation says ignored items stay in place",
+    await waitFor(
+      `document.querySelector('.confirm-dialog')?.innerText.includes('Ignored items stay in place')`,
+    ),
+  );
   await clickEl(".confirm-dialog button.primary");
   await sleep(600);
   check(
-    "and afterwards the folder matches exactly",
+    "and afterwards the visible folder contents match",
     !existsSync(join(R, "sub", "right-extra.txt")) &&
       readFileSync(join(R, "sub", "nested.txt"), "utf8") === "one\n" &&
       (await rowStatus("sub")) === "same",
     await rowStatus("sub"),
+  );
+  check(
+    "the real replace keeps destination ignores without importing source ignores",
+    existsSync(join(R, "sub", ".git", "HEAD")) &&
+      readFileSync(join(R, "sub", ".git", "HEAD"), "utf8") === "destination history\n" &&
+      !existsSync(join(R, "sub", ".DS_Store")),
   );
 
   section("Keeping the folder comparison current");
