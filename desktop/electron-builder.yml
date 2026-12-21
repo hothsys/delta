@@ -21,6 +21,12 @@ extraResources:
   - from: node_modules/prettier/THIRD-PARTY-NOTICES.md
     to: PRETTIER-THIRD-PARTY-NOTICES.md
 asar: true
+# Keep the packaged app on its bundled code path and leave Node startup overrides off.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
 mac:
   target:
     - dmg
