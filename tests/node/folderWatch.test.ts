@@ -174,6 +174,28 @@ describe("watchFolders", () => {
     expect([...sub.paths()].some((p) => p.includes(".git") || p.includes(".DS_Store"))).toBe(false);
   });
 
+  it("filters churn inside exact ignored folder names on both sides, not same-named files", async () => {
+    const { left, right } = roots();
+    mkdirSync(join(left, "sub/cache"));
+    mkdirSync(join(right, "sub/cache"));
+    mkdirSync(join(right, "sub/another/Cache"), { recursive: true });
+    writeFileSync(join(right, "cache"), "normal file");
+    const sub = subscriber();
+    opened.push(sub.s);
+    expect(watchFolders(sub.s, [left, right], ["cache"])).toBeNull();
+    await new Promise((r) => setTimeout(r, 200));
+    writeFileSync(join(left, "sub/cache/left.txt"), "generated");
+    writeFileSync(join(right, "sub/cache/right.txt"), "generated");
+    writeFileSync(join(right, "sub/another/Cache/visible.txt"), "visible");
+    writeFileSync(join(right, "cache"), "edit normal file");
+    expect(
+      await until(
+        () => sub.paths().has("cache") && sub.paths().has("sub/another/Cache/visible.txt"),
+      ),
+    ).toBe(true);
+    expect([...sub.paths()].some((path) => path.startsWith("sub/cache/"))).toBe(false);
+  });
+
   it('turns a burst of thousands of changes into one "too many" batch', async () => {
     const { left, right } = roots();
     const sub = subscriber();

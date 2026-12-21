@@ -24,6 +24,7 @@ import type {
   ComparisonKind,
   ConfirmOptions,
   CopyRequest,
+  DeltaApi,
   FolderCompareMode,
   SaveRequest,
 } from "../shared/api";
@@ -218,19 +219,29 @@ function registerIpc(dataDir: string): void {
   });
   // One folder comparison per window: starting another (or Cancel) aborts the one running.
   const running = new Map<number, AbortController>();
-  handle("folder:compare", async (e, left: string, right: string, mode: FolderCompareMode) => {
-    running.get(e.sender.id)?.abort();
-    const controller = new AbortController();
-    running.set(e.sender.id, controller);
-    try {
-      return await compareFolders(left, right, mode, {
-        signal: controller.signal,
-        onProgress: (p) => !e.sender.isDestroyed() && e.sender.send("folder:progress", p),
-      });
-    } finally {
-      if (running.get(e.sender.id) === controller) running.delete(e.sender.id);
-    }
-  });
+  handle(
+    "folder:compare",
+    async (
+      e,
+      left: string,
+      right: string,
+      mode: FolderCompareMode,
+      ignoredFolderNames?: string[],
+    ) => {
+      running.get(e.sender.id)?.abort();
+      const controller = new AbortController();
+      running.set(e.sender.id, controller);
+      try {
+        return await compareFolders(left, right, mode, {
+          signal: controller.signal,
+          ignoredFolderNames,
+          onProgress: (p) => !e.sender.isDestroyed() && e.sender.send("folder:progress", p),
+        });
+      } finally {
+        if (running.get(e.sender.id) === controller) running.delete(e.sender.id);
+      }
+    },
+  );
   handle("folder:cancel", (e) => running.get(e.sender.id)?.abort());
   // One copy per window, cancellable, with progress.
   const copying = new Map<number, AbortController>();
@@ -248,14 +259,24 @@ function registerIpc(dataDir: string): void {
     }
   });
   handle("folder:copy-cancel", (e) => copying.get(e.sender.id)?.abort());
-  handle("folder:watch", (e, roots: { left: string; right: string } | null) => {
-    const failed = watchFolders(folderSubscriberFor(e.sender), roots && [roots.left, roots.right]);
+  handle("folder:watch", (e, roots: Parameters<DeltaApi["watchFolders"]>[0]) => {
+    const failed = watchFolders(
+      folderSubscriberFor(e.sender),
+      roots && [roots.left, roots.right],
+      roots?.ignoredFolderNames,
+    );
     return failed ? { ok: false, message: failed } : { ok: true };
   });
   handle(
     "folder:compare-entries",
-    (_e, left: string, right: string, relPaths: string[], mode: FolderCompareMode) =>
-      compareEntries(left, right, relPaths, mode),
+    (
+      _e,
+      left: string,
+      right: string,
+      relPaths: string[],
+      mode: FolderCompareMode,
+      ignoredFolderNames?: string[],
+    ) => compareEntries(left, right, relPaths, mode, ignoredFolderNames),
   );
   handle("browse:list", (_e, path: string, showHidden: boolean) => listDirectory(path, showHidden));
   handle("browse:locations", () => locations());

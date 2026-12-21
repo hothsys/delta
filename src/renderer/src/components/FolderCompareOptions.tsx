@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { FolderCompareMode } from "../../../shared/api";
+import { FolderIgnoresDialog } from "./FolderIgnoresDialog";
 import { ChevronDownIcon } from "./icons";
 
 const MODES: { mode: FolderCompareMode; label: string; detail: string }[] = [
@@ -18,6 +19,9 @@ interface FolderCompareOptionsProps {
   /** Keep the comparison current when files change elsewhere. */
   autoUpdate: boolean;
   onAutoUpdateChange: (on: boolean) => void;
+  ignoredFolderNames: string[];
+  onIgnoredFolderNamesChange: (names: string[]) => void;
+  ignoreEditDisabled: boolean;
 }
 
 /** The folder view's "Compare by" dropdown: how files present on both sides are judged equal. */
@@ -26,8 +30,16 @@ export function FolderCompareOptions({
   onChange,
   autoUpdate,
   onAutoUpdateChange,
+  ignoredFolderNames,
+  onIgnoredFolderNamesChange,
+  ignoreEditDisabled,
 }: FolderCompareOptionsProps) {
   const [open, setOpen] = useState(false);
+  const [editingIgnores, setEditingIgnores] = useState(false);
+  const closeIgnores = () => {
+    setEditingIgnores(false);
+    buttonRef.current?.focus();
+  };
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -55,7 +67,9 @@ export function FolderCompareOptions({
   const onMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? [],
+    );
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     items[
       e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length
@@ -76,6 +90,7 @@ export function FolderCompareOptions({
         onClick={() => setOpen((o) => !o)}
       >
         Compare by: {current.label}
+        {ignoredFolderNames.length > 0 && ` · ${ignoredFolderNames.length} ignored`}
         <span className="options-chevron" aria-hidden="true">
           <ChevronDownIcon />
         </span>
@@ -128,7 +143,33 @@ export function FolderCompareOptions({
               </span>
             </span>
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="dialog"
+            disabled={ignoreEditDisabled}
+            onClick={() => {
+              setOpen(false);
+              setEditingIgnores(true);
+            }}
+          >
+            <span className="options-tick" aria-hidden="true" />
+            <span className="options-item">
+              Ignored folders…
+              <span className="options-detail">Skip exact folder names on both sides.</span>
+            </span>
+          </button>
         </div>
+      )}
+      {editingIgnores && (
+        <FolderIgnoresDialog
+          names={ignoredFolderNames}
+          onCancel={closeIgnores}
+          onApply={(names) => {
+            onIgnoredFolderNamesChange(names);
+            closeIgnores();
+          }}
+        />
       )}
     </div>
   );

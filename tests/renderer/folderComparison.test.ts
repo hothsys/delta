@@ -80,7 +80,7 @@ describe("useFolderComparison", () => {
     await act(async () => {
       await result.current.showFolders({ left: "/l", right: "/r" });
     });
-    expect(api.compareFolders).toHaveBeenCalledWith("/l", "/r", "contents");
+    expect(api.compareFolders).toHaveBeenCalledWith("/l", "/r", "contents", []);
     expect(result.current.roots).toEqual({ left: "/l", right: "/r" });
     expect(result.current.folderResult).toEqual(scanResult());
     expect(result.current.folderBusy).toBe(false);
@@ -109,14 +109,37 @@ describe("useFolderComparison", () => {
       leftRoot: "/l",
       rightRoot: "/r",
       relPath: "a.txt",
+      ignoredFolderNames: [],
       from: "left",
     });
     // The patch path: one re-compare of the copied entry, and no second full scan.
-    expect(api.compareFolderEntries).toHaveBeenCalledWith("/l", "/r", ["a.txt"], "contents");
+    expect(api.compareFolderEntries).toHaveBeenCalledWith("/l", "/r", ["a.txt"], "contents", []);
     expect(api.compareFolders).toHaveBeenCalledTimes(1);
     const res = result.current.folderResult;
     expect(res?.ok && res.root.children![0].status).toBe("same");
     expect(res?.ok && res.root.status).toBe("same");
+  });
+
+  it("forwards one persisted ignore list through full scans, watching, copies and patches", async () => {
+    api.copyEntry.mockResolvedValue({ ok: true });
+    api.compareFolderEntries.mockResolvedValue({ ok: true, updates: [] });
+    const { result } = setup();
+    await act(async () => result.current.showFolders({ left: "/l", right: "/r" }));
+    await act(async () => result.current.changeIgnoredFolderNames(["cache"]));
+    expect(localStorage.getItem("delta.ignoredFolderNames")).toBe('["cache"]');
+    expect(api.compareFolders).toHaveBeenLastCalledWith("/l", "/r", "contents", ["cache"]);
+    expect(api.watchFolders).toHaveBeenLastCalledWith({
+      left: "/l",
+      right: "/r",
+      ignoredFolderNames: ["cache"],
+    });
+    await act(async () => result.current.copyInFolders(tree().children![0], "left"));
+    expect(api.copyEntry).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ignoredFolderNames: ["cache"] }),
+    );
+    expect(api.compareFolderEntries).toHaveBeenLastCalledWith("/l", "/r", ["a.txt"], "contents", [
+      "cache",
+    ]);
   });
 
   it("rescanIfStale only rescans after markStale", async () => {

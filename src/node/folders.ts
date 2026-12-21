@@ -29,16 +29,16 @@ import {
   type FolderProgress,
   TIMESTAMP_TOLERANCE_MS,
 } from "../shared/api";
+import { folderIgnoreNames, ignoresAncestors, ignoresEntry } from "../shared/folderIgnores";
 import { BINARY_SNIFF_BYTES, errorMessage, looksBinary } from "./files";
 import { log } from "./log";
 
-/** Never interesting in a comparison and often huge or noisy. */
-export const IGNORED_NAMES = new Set([".git", ".DS_Store"]);
 const CHUNK_BYTES = 64 * 1024;
 /** File comparisons in flight at once. */
 const MAX_PARALLEL_COMPARES = 16;
 
 export interface CompareOptions {
+  ignoredFolderNames?: string[];
   /** Aborting stops the comparison promptly (between folders, files and read chunks). */
   signal?: AbortSignal;
   /** Called with live counters, at most every PROGRESS_INTERVAL_MS. */
@@ -59,6 +59,7 @@ interface Stat extends EntryInfo {
 
 interface Context {
   mode: FolderCompareMode;
+  ignored: ReadonlySet<string>;
   signal?: AbortSignal;
   progress: FolderProgress;
   report: () => void;
@@ -81,6 +82,7 @@ export async function compareFolders(
   let lastReport = 0;
   const ctx: Context = {
     mode,
+    ignored: new Set(folderIgnoreNames(options.ignoredFolderNames)),
     signal: options.signal,
     progress,
     report: () => {
@@ -147,10 +149,12 @@ export async function compareEntries(
   rightRoot: string,
   relPaths: string[],
   mode: FolderCompareMode = "contents",
+  ignoredFolderNames?: string[],
 ): Promise<FolderEntriesResult> {
   const t0 = performance.now();
   const ctx: Context = {
     mode,
+    ignored: new Set(folderIgnoreNames(ignoredFolderNames)),
     progress: { entries: 0, filesCompared: 0, bytesRead: 0, current: "", elapsedMs: 0 },
     report: () => {},
   };
@@ -163,19 +167,18 @@ export async function compareEntries(
         const clean = parts.join("/");
         const lPath = inside(leftRoot, clean);
         const rPath = inside(rightRoot, clean);
-        const [l, r] = await Promise.all([info(lPath), info(rPath)]);
+        const name = parts[parts.length - 1];
+        if (ignoresAncestors(parts, ctx.ignored) || ignoresEntry(name, false, ctx.ignored))
+          return { relPath: clean, node: null };
+        const [leftInfo, rightInfo] = await Promise.all([info(lPath), info(rPath)]);
+        const l = ignoresEntry(name, leftInfo?.kind === "dir", ctx.ignored) ? undefined : leftInfo;
+        const r = ignoresEntry(name, rightInfo?.kind === "dir", ctx.ignored)
+          ? undefined
+          : rightInfo;
         if (!l && !r) return { relPath: clean, node: null };
         return {
           relPath: clean,
-          node: await compareEntry(
-            ctx,
-            parts[parts.length - 1],
-            clean,
-            l ? lPath : null,
-            r ? rPath : null,
-            l,
-            r,
-          ),
+          node: await compareEntry(ctx, name, clean, l ? lPath : null, r ? rPath : null, l, r),
         };
       }),
     );
@@ -216,7 +219,10 @@ async function compareDir(
 ): Promise<FolderNode> {
   checkCancelled(ctx);
   ctx.progress.current = relPath;
-  const [lList, rList] = await Promise.all([list(leftAbs), list(rightAbs)]);
+  const [lList, rList] = await Promise.all([
+    list(leftAbs, ctx.ignored),
+    list(rightAbs, ctx.ignored),
+  ]);
   const lEntries = lList.entries;
   const rEntries = rList.entries;
   const error = lList.error ?? rList.error;
@@ -352,7 +358,10 @@ async function sameFile(
  * Entries of a folder (none for a missing one; for an unreadable one, none plus the error).
  * Symbolic links are listed as entries and never followed (that risks cycles).
  */
-async function list(abs: string | null): Promise<{ entries: Map<string, Stat>; error?: string }> {
+async function list(
+  abs: string | null,
+  ignored: ReadonlySet<string>,
+): Promise<{ entries: Map<string, Stat>; error?: string }> {
   const entries = new Map<string, Stat>();
   if (!abs) return { entries };
   let dirents: Dirent[];
@@ -363,7 +372,7 @@ async function list(abs: string | null): Promise<{ entries: Map<string, Stat>; e
   }
   await Promise.all(
     dirents.map(async (d) => {
-      if (IGNORED_NAMES.has(d.name)) return;
+      if (ignoresEntry(d.name, d.isDirectory(), ignored)) return;
       const i = await info(join(abs, d.name));
       if (i) entries.set(d.name, i);
     }),
@@ -498,6 +507,7 @@ export async function filesEqual(
   if (sizeA !== sizeB) return false;
   const ctx: Context = {
     mode: "contents",
+    ignored: new Set(),
     progress: { entries: 0, filesCompared: 0, bytesRead: 0, current: "", elapsedMs: 0 },
     report: () => {},
   };
@@ -534,7 +544,9 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
     const parts = req.relPath.split("/").filter(Boolean);
     if (parts.length === 0)
       return { ok: false, message: "Choose a file or folder inside the compared folders." };
-    if (parts.some((part) => IGNORED_NAMES.has(part)))
+    const ignored = new Set(folderIgnoreNames(req.ignoredFolderNames));
+    const name = parts[parts.length - 1];
+    if (ignoresAncestors(parts, ignored) || ignoresEntry(name, false, ignored))
       return { ok: false, message: "Ignored items are not copied." };
     const srcRoot = req.from === "left" ? req.leftRoot : req.rightRoot;
     const dstRoot = req.from === "left" ? req.rightRoot : req.leftRoot;
@@ -543,11 +555,13 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
     await insideReally(dstRoot, dst);
     const [s, d] = await Promise.all([lstat(src).catch(() => null), lstat(dst).catch(() => null)]);
     if (!s) return { ok: false, message: `${req.relPath} no longer exists on the ${req.from}.` };
-    plan = await planCopy(src, s, options.signal);
+    if (ignoresEntry(name, s.isDirectory() || d?.isDirectory() === true, ignored))
+      return { ok: false, message: "Ignored folders are not copied or replaced." };
+    plan = await planCopy(src, s, ignored, options.signal);
     await mkdir(dirname(dst), { recursive: true });
     staging = join(dirname(dst), `.${basename(dst)}.delta-copy-${process.pid}-${Date.now()}`);
     await runCopy(plan, staging, req.relPath, t0, options);
-    await swapIn(staging, dst, d, options.signal);
+    await swapIn(staging, dst, d, ignored, options.signal);
     staging = undefined;
     log.info("folders", "Copied", {
       from: src,
@@ -601,7 +615,12 @@ interface CopyPlan {
 }
 
 /** Everything a copy will make, found before it starts, so progress can be shown as "x of y". */
-async function planCopy(src: string, top: Stats, signal?: AbortSignal): Promise<CopyPlan> {
+async function planCopy(
+  src: string,
+  top: Stats,
+  ignored: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<CopyPlan> {
   const plan: CopyPlan = { dirs: [], files: [], bytes: 0, src };
   const visit = async (abs: string, rel: string, st: Stats): Promise<void> => {
     if (signal?.aborted) throw new Cancelled();
@@ -612,10 +631,15 @@ async function planCopy(src: string, top: Stats, signal?: AbortSignal): Promise<
       plan.bytes += st.size;
     } else if (st.isDirectory()) {
       plan.dirs.push({ rel, mode: st.mode & 0o7777, atime: st.atime, mtime: st.mtime });
-      const names = (await readdir(abs)).filter((name) => !IGNORED_NAMES.has(name));
-      const stats = await Promise.all(names.map((n) => lstat(join(abs, n))));
-      for (let i = 0; i < names.length; i++)
-        await visit(join(abs, names[i]), rel ? `${rel}/${names[i]}` : names[i], stats[i]);
+      const entries = (await readdir(abs, { withFileTypes: true })).filter(
+        (entry) => !ignoresEntry(entry.name, entry.isDirectory(), ignored),
+      );
+      const stats = await Promise.all(entries.map((entry) => lstat(join(abs, entry.name))));
+      for (let i = 0; i < entries.length; i++) {
+        const name = entries[i].name;
+        if (!ignoresEntry(name, stats[i].isDirectory(), ignored))
+          await visit(join(abs, name), rel ? `${rel}/${name}` : name, stats[i]);
+      }
     } else
       throw new Error(
         `${abs} can't be copied: it's a device, socket or pipe, not a file or folder.`,
@@ -701,13 +725,17 @@ async function runCopy(
 class RestoreFailed extends Error {}
 
 /** Find ignored entries without entering them or following any links. */
-async function ignoredEntries(dir: string, signal?: AbortSignal): Promise<string[][]> {
+async function ignoredEntries(
+  dir: string,
+  names: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<string[][]> {
   const result: string[][] = [];
   const visit = async (parts: string[]): Promise<void> => {
     if (signal?.aborted) throw new Cancelled();
     for (const entry of await readdir(join(dir, ...parts), { withFileTypes: true })) {
       const path = [...parts, entry.name];
-      if (IGNORED_NAMES.has(entry.name)) result.push(path);
+      if (ignoresEntry(entry.name, entry.isDirectory(), names)) result.push(path);
       else if (entry.isDirectory()) await visit(path);
     }
   };
@@ -741,6 +769,7 @@ async function swapIn(
   staging: string,
   dst: string,
   existing: Stats | null,
+  names: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<void> {
   if (signal?.aborted) throw new Cancelled();
@@ -748,10 +777,17 @@ async function swapIn(
   const stagedIsDir = (await lstat(staging)).isDirectory();
   // A file (or link) replacing a file (or link): one step, so there's no moment without it.
   if (!stagedIsDir && !existing.isDirectory()) return rename(staging, dst);
-  const ignored = existing.isDirectory() ? await ignoredEntries(dst, signal) : [];
-  if (ignored.length && !stagedIsDir)
-    throw new Error("The replacement would displace ignored items. Nothing was changed.");
-  for (const parts of ignored) await prepareIgnoredPath(staging, parts);
+  const prepareIgnores = async (dir: string) => {
+    const ignored = existing.isDirectory() ? await ignoredEntries(dir, names, signal) : [];
+    if (ignored.length && !stagedIsDir)
+      throw new Error("The replacement would displace ignored items. Nothing was changed.");
+    for (const parts of ignored) await prepareIgnoredPath(staging, parts);
+    if (signal?.aborted) throw new Cancelled();
+    return ignored;
+  };
+  // Keep the old fast path when the list is empty. For custom ignores, inspect the
+  // detached tree to include build output created while the copy was being staged.
+  const prepared = names.size ? null : await prepareIgnores(dst);
   if (signal?.aborted) throw new Cancelled();
 
   const old = join(dirname(dst), `.${basename(dst)}.delta-old-${process.pid}-${Date.now()}`);
@@ -759,10 +795,12 @@ async function swapIn(
   await rename(dst, old);
   try {
     // Move the destination's originals, rather than copying live metadata or opening it.
-    for (const parts of ignored) {
+    for (const parts of prepared ?? (await prepareIgnores(old))) {
       await rename(join(old, ...parts), join(staging, ...parts));
       moved.push(parts);
     }
+    if (names.size && existing.isDirectory() && (await ignoredEntries(old, names, signal)).length)
+      throw new Error("Ignored folders changed during replacement. Nothing was changed.");
     await rename(staging, dst);
   } catch (err) {
     try {
