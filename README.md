@@ -25,14 +25,13 @@ For the **desktop app** instead: `npm install`, then `npm start`.
 Both forms, updating and troubleshooting are covered in [Installing and running](docs/installing.md).
 
 ## Screenshots
+![The start screen](docs/images/start.png)
 
 ![Comparing two versions of a file](docs/images/files.png)
 
 ![The same comparison in the dark theme](docs/images/files-dark.png)
 
 ![Comparing two folders (dark theme)](docs/images/folders.png)
-
-![The start screen](docs/images/start.png)
 
 ## Documentation
 
