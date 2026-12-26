@@ -17,7 +17,7 @@ npm run web:dev    # the browser version with hot reload
 | `npm run build` | Build the app into `dist/app/` |
 | `npm start` | Build and run the desktop app |
 | `npm run web` | Run the browser version (same as `start.command`) |
-| `npm run dist` | Build installers for your platform into `dist/installers/` |
+| `npm run dist` | Clear `dist/installers/` and `dist/pr-screenshots/`, then build installers for your platform into `dist/installers/` (`npm run pack` clears both too) |
 | `npm run dist:mac` | Build the macOS installer |
 | `npm run clean` | Delete `dist/` (builds and installers); everything in it can be rebuilt |
 
