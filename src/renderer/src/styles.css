@@ -149,10 +149,35 @@ body {
   /* Whole groups wrap to the next row when they no longer fit; their
      controls never shrink or clip, however wide the count gets. */
   gap: 6px;
-  padding: 4px 6px 4px 10px;
+  padding: 6px 6px 6px 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 7px;
+}
+
+/* Differences and Find, set apart by a vertical bar. The bar hangs off the left of the
+   Find group: when that group wraps to its own row it falls outside and is clipped, so
+   no stray bar is left at the start of a row. */
+.toolbar-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 33px;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.find-nav {
+  position: relative;
+}
+
+.find-nav::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -18px;
+  width: 2px;
+  background: var(--muted);
 }
 
 .toolbar-group > * {
@@ -211,12 +236,17 @@ body {
   flex: 0 0 auto;
   width: fit-content;
   max-width: 100%;
-  padding-left: 6px;
+  padding-right: 10px;
+  padding-left: 8px;
 }
 
 .find-count {
   color: var(--muted);
   white-space: nowrap;
+}
+
+.find-count:not(:empty) {
+  margin: 0 4px;
 }
 
 .find-count:empty {

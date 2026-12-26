@@ -114,89 +114,91 @@ export function Toolbar(props: ToolbarProps) {
           </button>
         </div>
 
-        <fieldset className="toolbar-group diff-nav" aria-label="Differences">
-          <span className="toolbar-group-label">Differences</span>
-          <strong
-            className="diff-count"
-            aria-live="polite"
-            style={{ minWidth: differenceCountMinWidth }}
-          >
-            {differenceCount}
-          </strong>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            onClick={() => props.onDifference(-1)}
-            disabled={noDifferences}
-            title="Previous difference (Shift+F7)"
-            aria-label="Previous difference"
-          >
-            <ArrowUpIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            onClick={() => props.onDifference(1)}
-            disabled={noDifferences}
-            title="Next difference (F7)"
-            aria-label="Next difference"
-          >
-            <ArrowDownIcon />
-          </button>
-        </fieldset>
+        <div className="toolbar-nav">
+          <fieldset className="toolbar-group diff-nav" aria-label="Differences">
+            <span className="toolbar-group-label">Differences</span>
+            <strong
+              className="diff-count"
+              aria-live="polite"
+              style={{ minWidth: differenceCountMinWidth }}
+            >
+              {differenceCount}
+            </strong>
+            <button
+              type="button"
+              className="icon-button"
+              onMouseDown={keepFocus}
+              onClick={() => props.onDifference(-1)}
+              disabled={noDifferences}
+              title="Previous difference (Shift+F7)"
+              aria-label="Previous difference"
+            >
+              <ArrowUpIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onMouseDown={keepFocus}
+              onClick={() => props.onDifference(1)}
+              disabled={noDifferences}
+              title="Next difference (F7)"
+              aria-label="Next difference"
+            >
+              <ArrowDownIcon />
+            </button>
+          </fieldset>
 
-        <fieldset className="toolbar-group find-nav" aria-label="Find">
-          <input
-            type="text"
-            className="find-input"
-            ref={props.find.inputRef}
-            value={props.find.query}
-            onChange={(e) => props.find.onQueryChange(e.target.value)}
-            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-              if (e.key !== "Enter") return;
-              e.preventDefault();
-              props.find.onFind(e.shiftKey ? -1 : 1);
-            }}
-            disabled={props.find.disabled}
-            placeholder="Find"
-            aria-label="Find in diff"
-            title={
-              props.find.disabledReason ??
-              "Find in the open diff (Enter for the next match, Shift+Enter for the previous)"
-            }
-          />
-          <span className="find-count" aria-live="polite">
-            {props.find.position
-              ? `Match ${props.find.position.index} of ${props.find.position.total}`
-              : props.find.query
-                ? "No matches"
-                : ""}
-          </span>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            onClick={() => props.find.onFind(-1)}
-            disabled={props.find.disabled || !props.find.position}
-            title="Previous match (Shift+Enter)"
-            aria-label="Previous match"
-          >
-            <ArrowUpIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onMouseDown={keepFocus}
-            onClick={() => props.find.onFind(1)}
-            disabled={props.find.disabled || !props.find.position}
-            title="Next match (Enter)"
-            aria-label="Next match"
-          >
-            <ArrowDownIcon />
-          </button>
-        </fieldset>
+          <fieldset className="toolbar-group find-nav" aria-label="Find">
+            <input
+              type="text"
+              className="find-input"
+              ref={props.find.inputRef}
+              value={props.find.query}
+              onChange={(e) => props.find.onQueryChange(e.target.value)}
+              onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                props.find.onFind(e.shiftKey ? -1 : 1);
+              }}
+              disabled={props.find.disabled}
+              placeholder="Find"
+              aria-label="Find in diff"
+              title={
+                props.find.disabledReason ??
+                "Find in the open diff (Enter for the next match, Shift+Enter for the previous)"
+              }
+            />
+            <span className="find-count" aria-live="polite">
+              {props.find.position
+                ? `Match ${props.find.position.index} of ${props.find.position.total}`
+                : props.find.query
+                  ? "No matches"
+                  : ""}
+            </span>
+            <button
+              type="button"
+              className="icon-button"
+              onMouseDown={keepFocus}
+              onClick={() => props.find.onFind(-1)}
+              disabled={props.find.disabled || !props.find.position}
+              title="Previous match (Shift+Enter)"
+              aria-label="Previous match"
+            >
+              <ArrowUpIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onMouseDown={keepFocus}
+              onClick={() => props.find.onFind(1)}
+              disabled={props.find.disabled || !props.find.position}
+              title="Next match (Enter)"
+              aria-label="Next match"
+            >
+              <ArrowDownIcon />
+            </button>
+          </fieldset>
+        </div>
 
         <div className="toolbar-utilities">
           <button
