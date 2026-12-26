@@ -175,8 +175,8 @@ body {
   position: absolute;
   top: 2px;
   bottom: 2px;
-  left: -18px;
-  width: 2px;
+  left: -17px;
+  width: 1px;
   background: var(--muted);
 }
 
@@ -209,7 +209,7 @@ body {
 /* No fixed width cutoff: flex-wrap keeps one row while the actual groups fit, then wraps
    whole groups intact instead of splitting either arrow pair. */
 .find-input {
-  width: 150px;
+  width: 190px;
   min-height: 32px;
   padding: 6px 8px;
   font: inherit;
@@ -246,7 +246,7 @@ body {
 }
 
 .find-count:not(:empty) {
-  margin: 0 4px;
+  margin: 0 4px 0 10px;
 }
 
 .find-count:empty {
