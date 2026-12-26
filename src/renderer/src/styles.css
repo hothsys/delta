@@ -170,14 +170,15 @@ body {
   position: relative;
 }
 
+/* Matches .toolbar-sep: same width, color and height (28px, centred on the group). */
 .find-nav::before {
   content: "";
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: calc(50% - 14px);
+  height: 28px;
   left: -17px;
   width: 1px;
-  background: var(--muted);
+  background: var(--border);
 }
 
 .toolbar-group > * {
