@@ -696,6 +696,8 @@ async function run() {
       wideToolbar.differenceCount === "1 of 3" &&
       Math.abs(wideToolbar.find.left - findLeftBeforePosition) <= 1 &&
       findGroupCompact(wideToolbar) &&
+      // Room for the vertical bar that sets the Find group apart from Differences.
+      wideToolbar.find.left - wideToolbar.differences.right >= 30 &&
       wideToolbar.statsBox.top >= wideToolbar.differences.bottom &&
       /1 modified 1 inserted 1 deleted 0 unimportant \d+ ms/.test(wideToolbar.statsText) &&
       wideToolbar.refreshVisible &&
