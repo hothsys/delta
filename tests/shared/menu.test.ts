@@ -66,6 +66,7 @@ describe("MENU", () => {
     expect(new Set(commands).size).toBe(commands.length);
     expect(commands.sort()).toEqual(
       [
+        "about",
         "compare-files",
         "compare-folders",
         "save",

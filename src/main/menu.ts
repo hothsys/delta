@@ -20,6 +20,7 @@ const send = (command: Command) => (_item: unknown, win: Electron.BaseWindow | u
 function nativeItems(entry: MenuEntry, isMac: boolean): MenuItemConstructorOptions[] {
   if (entry === "separator") return [{ type: "separator" }];
   if ("command" in entry) {
+    if (entry.webOnly) return [];
     return [
       {
         label: entry.label,
