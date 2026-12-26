@@ -1805,10 +1805,10 @@ async function run() {
     );
   await clickText(".menubar-title", "Help");
   check(
-    "Help offers Debug Logging, Open Logs Folder and Copy Diagnostic Info",
+    "Help offers Debug Logging, Open Logs Folder, Copy Diagnostic Info and About Delta",
     (await js(
       `[...document.querySelectorAll('.menubar-panel [role^=menuitem]')].map((b) => b.innerText.replace('✓', '').trim()).join('|')`,
-    )) === "Debug Logging|Open Logs Folder|Copy Diagnostic Info",
+    )) === "Debug Logging|Open Logs Folder|Copy Diagnostic Info|About Delta",
   );
   check("Debug Logging starts off", (await checkedNow()) === "false");
   await clickText(".menubar-panel [role=menuitemcheckbox]", "Debug Logging");
