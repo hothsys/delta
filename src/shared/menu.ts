@@ -15,6 +15,8 @@ export type MenuEntry =
       macAccelerator?: string;
       /** Shown with a check mark when on (the host says which are). */
       checkbox?: true;
+      /** Left out of the native menu, which has its own (macOS: Delta > About Delta). */
+      webOnly?: true;
     }
   /** Provided by the desktop host only (the browser has its own clipboard, zoom and window keys). */
   | { role: "cut" | "copy" | "paste" | "close" | "zoom" | "fullscreen" | "devtools" }
@@ -73,6 +75,7 @@ export const MENU: MenuSection[] = [
       { command: "toggle-debug-logging", label: "Debug Logging", checkbox: true },
       { command: "open-logs-folder", label: "Open Logs Folder" },
       { command: "copy-diagnostics", label: "Copy Diagnostic Info" },
+      { command: "about", label: "About Delta", webOnly: true },
     ],
   },
 ];

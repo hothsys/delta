@@ -1,9 +1,13 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+import { buildInfo } from "./build-info";
+
+const define = { __DELTA_BUILD__: JSON.stringify(buildInfo()) };
 
 /** Builds the app (desktop main process, preload and the interface) into dist/app/. */
 export default defineConfig({
   main: {
+    define,
     build: { outDir: "dist/app/main" },
   },
   preload: {
@@ -14,6 +18,7 @@ export default defineConfig({
     },
   },
   renderer: {
+    define,
     plugins: [react()],
     worker: { format: "es" },
     build: { outDir: "dist/app/renderer" },

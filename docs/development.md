@@ -46,3 +46,9 @@ dist/         everything generated (not in git): app/ (compiled app), installers
 ## Built with
 
 [Electron](https://www.electronjs.org/), [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/), [Vite](https://vite.dev/) with [electron-vite](https://electron-vite.org/), [Vitest](https://vitest.dev/) and [electron-builder](https://www.electron.build/). Prettify uses [Prettier](https://prettier.io/) for JavaScript, TypeScript and CSS. The interface font is [Josefin Sans](https://github.com/ThomasJockin/JosefinSansFont-master) (SIL Open Font License).
+
+## Version stamp and tag check
+
+Each build is stamped with the version from `package.json` and the short commit ID; builds made outside CI are also marked `dev`. The desktop app shows it under **Delta > About Delta**, the browser version under **Help > About Delta**.
+
+Before tagging, run the **Tag check** workflow with the proposed tag and the full commit SHA. It fails if there is no successful `main` build of that commit, if the built app's version or commit differs, or if the tag already points elsewhere. It does not create tags or releases.

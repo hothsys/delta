@@ -28,6 +28,7 @@ import type {
   FolderCompareMode,
   SaveRequest,
 } from "../shared/api";
+import { aboutPanelOptions, BUILD } from "../shared/buildInfo";
 import { installMenu } from "./menu";
 import { rendererUrlOverride } from "./rendererTarget";
 
@@ -325,6 +326,7 @@ app.whenReady().then(() => {
   });
   if (args.level !== undefined && level !== args.level)
     log.warn("app", "Unknown log level; use error, warn, info or debug", { given: args.level });
+  app.setAboutPanelOptions(aboutPanelOptions(BUILD));
   installMenu((command) =>
     command === "toggle-debug-logging" ? logLevel() === "debug" : menuChecks.get(command) === true,
   );

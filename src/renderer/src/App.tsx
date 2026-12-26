@@ -9,7 +9,9 @@ import type {
   RecentComparison,
   RecentList,
 } from "../../shared/api";
+import { BUILD } from "../../shared/buildInfo";
 import { commandForKey, isShortcutOnly } from "../../shared/menu";
+import { AboutDialog } from "./components/AboutDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import { DiffView, type DiffViewHandle } from "./components/DiffView";
 import { FolderView } from "./components/FolderView";
@@ -534,6 +536,8 @@ export function App() {
     });
   };
 
+  const [aboutOpen, setAboutOpen] = useState(false);
+
   // ---- Menu commands ---------------------------------------------------------------------
 
   // Commands arrive through one subscription; the ref always holds this render's handler.
@@ -590,6 +594,8 @@ export function App() {
         });
       case "copy-diagnostics":
         return void copyDiagnostics();
+      case "about":
+        return setAboutOpen(true);
     }
   };
   useEffect(() => api.onCommand((c) => onCommand.current(c)), []);
@@ -744,6 +750,7 @@ export function App() {
       case "toggle-debug-logging":
       case "open-logs-folder":
       case "copy-diagnostics":
+      case "about":
         return true;
       case "refresh":
         return mode === "folders"
@@ -841,15 +848,18 @@ export function App() {
 
   const noticeBar = notice && <Notice notice={notice} onDismiss={() => setNotice(null)} />;
   const menuBar = !api.capabilities.nativeMenu && (
-    <MenuBar
-      enabled={commandEnabled}
-      checked={(c) =>
-        c === "toggle-debug-logging"
-          ? logInfo?.level === "debug"
-          : c === "toggle-prettify" && prettyOn && mode === "files"
-      }
-      onCommand={(c) => onCommand.current(c)}
-    />
+    <>
+      <MenuBar
+        enabled={commandEnabled}
+        checked={(c) =>
+          c === "toggle-debug-logging"
+            ? logInfo?.level === "debug"
+            : c === "toggle-prettify" && prettyOn && mode === "files"
+        }
+        onCommand={(c) => onCommand.current(c)}
+      />
+      {aboutOpen && <AboutDialog build={BUILD} onClose={() => setAboutOpen(false)} />}
+    </>
   );
   if (mode === "folders" && folders.roots) {
     return (

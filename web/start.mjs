@@ -12,7 +12,7 @@
 // desktop.log.
 //
 // Only Node's built-in modules are used here: node_modules may not exist yet.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -38,6 +38,7 @@ const SOURCES = [
   "package.json",
   "package-lock.json",
   "electron.vite.config.ts",
+  "build-info.ts",
   "web/vite.config.ts",
 ];
 /** Delta's logs folder: the same one the server and the desktop app use. */
@@ -156,6 +157,12 @@ function fingerprint() {
     for (const e of entries.sort((x, y) => (x.name < y.name ? -1 : 1))) walk(join(path, e.name));
   };
   for (const s of SOURCES) walk(join(ROOT, s));
+  // The build is stamped with the commit, so a new commit alone means building again.
+  if (existsSync(join(ROOT, ".git"))) {
+    hash.update(
+      spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout ?? "",
+    );
+  }
   return hash.digest("hex");
 }
 

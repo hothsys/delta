@@ -115,7 +115,8 @@ export type Command =
   | "toggle-prettify"
   | "toggle-debug-logging"
   | "open-logs-folder"
-  | "copy-diagnostics";
+  | "copy-diagnostics"
+  | "about";
 
 // ---- Logging ---------------------------------------------------------------------------
 
