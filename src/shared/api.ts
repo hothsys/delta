@@ -176,6 +176,10 @@ export interface FolderNode {
   name: string;
   /** Path relative to the compared roots, using `/`. Empty for the roots themselves. */
   relPath: string;
+  /** The right side's name, when it differs from `name` only in case or Unicode form. */
+  rightName?: string;
+  /** The right side's path, when it differs from `relPath` in that way (here or higher up). */
+  rightRelPath?: string;
   left?: EntryInfo;
   right?: EntryInfo;
   status: EntryStatus;
@@ -222,6 +226,8 @@ export interface CopyRequest {
   leftRoot: string;
   rightRoot: string;
   relPath: string;
+  /** The right side's path, when its casing or Unicode form differs from `relPath`. */
+  rightRelPath?: string;
   ignoredFolderNames?: string[];
   /** Copy direction: from the left tree into the right one, or the reverse. */
   from: "left" | "right";

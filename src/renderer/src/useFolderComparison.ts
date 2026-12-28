@@ -281,7 +281,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
       return;
     }
     const read = async (root: string, present: boolean, side: Side): Promise<Source | null> => {
-      const path = api.joinPath(root, node.relPath);
+      const path = api.joinPath(root, pathOn(node, side === "a" ? "left" : "right"));
       if (!present) {
         return {
           id: newSourceId(),
@@ -318,7 +318,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
       const replacing = target.kind === "dir" ? "folder" : "file";
       const source = from === "left" ? node.left : node.right;
       const ok = await api.confirm({
-        message: `Replace the ${replacing} ${node.relPath} on the ${to} with the ${from} version?`,
+        message: `Replace the ${replacing} ${pathOn(node, to)} on the ${to} with the ${from} version?`,
         detail:
           target.kind === "dir" && source?.kind === "dir"
             ? replaceFolderDetail(node, from)
@@ -340,6 +340,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
         leftRoot: roots.left,
         rightRoot: roots.right,
         relPath: node.relPath,
+        rightRelPath: node.rightRelPath,
         ignoredFolderNames,
         from,
       });
@@ -380,7 +381,7 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     const side = (clicked === "left" ? node.left : node.right) ? clicked : opposite;
     const entry = side === "left" ? node.left : node.right;
     if (!entry) return;
-    const path = api.joinPath(side === "left" ? roots.left : roots.right, node.relPath);
+    const path = api.joinPath(side === "left" ? roots.left : roots.right, pathOn(node, side));
     const items: MenuItem[] = [];
     const copyItems: MenuItem[] = [
       {
@@ -662,6 +663,10 @@ export function useFolderComparison(deps: FolderComparisonDeps): AppFolderCompar
     rescanIfStale,
   };
 }
+
+/** The entry's path as that side spells it. */
+const pathOn = (node: FolderNode, side: TreeSide) =>
+  side === "right" ? (node.rightRelPath ?? node.relPath) : node.relPath;
 
 /**
  * What replacing a folder will do: visible contents match the source. Ignored entries
