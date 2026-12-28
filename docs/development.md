@@ -21,7 +21,7 @@ npm run web:dev    # the browser version with hot reload
 | `npm run dist:mac` | Build the macOS installer |
 | `npm run clean` | Delete `dist/` (builds and installers); everything in it can be rebuilt |
 
-Installers are configured in `desktop/electron-builder.yml`; they're unsigned unless you add code-signing credentials there (or `CSC_LINK` / `CSC_KEY_PASSWORD` in CI). The GitHub Actions workflow (`.github/workflows/build.yml`) builds the macOS installer on version tags.
+Installers are configured in `desktop/electron-builder.yml`; they're unsigned unless you add code-signing credentials there (or `CSC_LINK` / `CSC_KEY_PASSWORD` in CI). The GitHub Actions workflow (`.github/workflows/build.yml`) builds the macOS installer only while a release is pending: on a push to `main` when the version in `package.json` has no tag yet. A release reuses that build. Once the version is tagged, merges skip the macOS build until the version is bumped. You can also run it by hand to test packaging, but a release never uses a manual run.
 
 ## Project structure
 
@@ -50,5 +50,7 @@ dist/         everything generated (not in git): app/ (compiled app), installers
 ## Version stamp and tag check
 
 Each build is stamped with the version from `package.json` and the short commit ID; builds made outside CI are also marked `dev`. The desktop app shows it under **Delta > About Delta**, the browser version under **Help > About Delta**.
+
+To prepare a release, merge the version bump to `main` and wait for its Build run. Tag a commit that has a green build, within 14 days, while its artifact is kept.
 
 Before tagging, run the **Tag check** workflow with the proposed tag and the full commit SHA. It fails if there is no successful `main` build of that commit, if the built app's version or commit differs, or if the tag already points elsewhere. It does not create tags or releases.
