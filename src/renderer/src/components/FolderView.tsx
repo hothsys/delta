@@ -227,6 +227,11 @@ export function FolderView(props: FolderViewProps) {
             binary
           </span>
         )}
+        {node.modeDiffers && (
+          <span className="ftag" title="The contents match, but only one side can be run">
+            {entry.executable ? "executable" : "not executable"}
+          </span>
+        )}
         {node.error && (
           <span className="ftag ftag-error" title={`Couldn't be compared: ${node.error}`}>
             can't read

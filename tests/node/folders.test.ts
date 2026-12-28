@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -143,6 +144,29 @@ describe("compareFolders", () => {
 
   it("reports a missing root", async () => {
     expect(await compareFolders(join(left, "nope"), right)).toMatchObject({ ok: false });
+  });
+});
+
+describe("executable bit", () => {
+  it("marks a contents-equal pair that differs only in it, and a copy restores it", async () => {
+    const base = mkdtempSync(join(tmpdir(), "delta-mode-"));
+    const [left, right] = [join(base, "l"), join(base, "r")];
+    mkdirSync(left);
+    mkdirSync(right);
+    writeFileSync(join(left, "run.sh"), "echo hi\n", { mode: 0o755 });
+    writeFileSync(join(right, "run.sh"), "echo hi\n", { mode: 0o644 });
+    const find = async (mode: "contents" | "size-date" | "date") => {
+      const r = await compareFolders(left, right, mode);
+      if (!r.ok) throw new Error(r.message);
+      return r.root.children![0];
+    };
+
+    expect(await find("contents")).toMatchObject({ status: "different", modeDiffers: true });
+    expect(
+      await copyEntry({ leftRoot: left, rightRoot: right, relPath: "run.sh", from: "left" }),
+    ).toEqual({ ok: true });
+    expect(statSync(join(right, "run.sh")).mode & 0o100).not.toBe(0);
+    expect((await find("contents")).status).toBe("same");
   });
 });
 
