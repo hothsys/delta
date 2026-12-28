@@ -161,6 +161,8 @@ export interface EntryInfo {
    * determined when comparing by contents (the fast modes never open files).
    */
   binary?: boolean;
+  /** Files only: the owner can run it. */
+  executable?: boolean;
 }
 
 /**
@@ -179,6 +181,8 @@ export interface FolderNode {
   status: EntryStatus;
   /** Present for folders that exist on at least one side. */
   children?: FolderNode[];
+  /** The contents match by the compare mode, but only one side can be run. */
+  modeDiffers?: boolean;
   /** Why this entry couldn't be compared (a folder or file that can't be read); never "same". */
   error?: string;
 }

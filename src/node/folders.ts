@@ -282,6 +282,7 @@ async function compareEntry(
   const r = publicInfo(right);
   let status: EntryStatus;
   let error: string | undefined;
+  let modeDiffers = false;
   if (!left) status = "right-only";
   else if (!right) status = "left-only";
   else {
@@ -289,6 +290,8 @@ async function compareEntry(
       status = (await sameFile(ctx, leftAbs!, rightAbs!, left, right, l!, r!))
         ? "same"
         : "different";
+      modeDiffers = status === "same" && left.executable !== right.executable;
+      if (modeDiffers) status = "different";
     } catch (err) {
       if (err instanceof Cancelled) throw err;
       // One unreadable (or vanished) file is that entry's problem, not the whole comparison's.
@@ -305,7 +308,15 @@ async function compareEntry(
     if (l && l.binary === undefined) l.binary = await sniffBinary(ctx, leftAbs!, left!.size);
     if (r && r.binary === undefined) r.binary = await sniffBinary(ctx, rightAbs!, right!.size);
   }
-  return { name, relPath, left: l, right: r, status, ...(error && { error }) };
+  return {
+    name,
+    relPath,
+    left: l,
+    right: r,
+    status,
+    ...(modeDiffers && { modeDiffers }),
+    ...(error && { error }),
+  };
 }
 
 /** The entry as sent to the interface (without the internal file identity). */
@@ -404,6 +415,7 @@ async function info(abs: string): Promise<Stat | undefined> {
       size: s.isDirectory() ? 0 : s.size,
       mtimeMs: s.mtimeMs,
       id: s.ino === 0 ? "" : `${s.dev}:${s.ino}`,
+      ...(!s.isDirectory() && { executable: (s.mode & 0o100) !== 0 }),
     };
   } catch {
     return undefined;
