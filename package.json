@@ -36,7 +36,7 @@
     "fsevents": false
   },
   "devDependencies": {
-    "@fontsource-variable/josefin-sans": "^5.3.1",
+    "@fontsource-variable/josefin-sans": "^6.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
