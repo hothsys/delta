@@ -170,6 +170,61 @@ describe("executable bit", () => {
   });
 });
 
+describe("names that differ only in case or Unicode form", () => {
+  const scratch = () => {
+    const base = mkdtempSync(join(tmpdir(), "delta-case-"));
+    const [left, right] = [join(base, "l"), join(base, "r")];
+    mkdirSync(left);
+    mkdirSync(right);
+    return { left, right };
+  };
+  const scan = async (left: string, right: string) => {
+    const r = await compareFolders(left, right);
+    if (!r.ok) throw new Error(r.message);
+    return r.root.children!;
+  };
+
+  it("pairs them, keeps both spellings and copies onto the other side's own name", async () => {
+    const { left, right } = scratch();
+    mkdirSync(join(left, "Photos"));
+    mkdirSync(join(right, "photos"));
+    writeFileSync(join(left, "Photos", "Foo.txt"), "same\n");
+    writeFileSync(join(right, "photos", "foo.txt"), "same\n");
+    writeFileSync(join(left, "caf\u00e9.txt"), "left\n");
+    writeFileSync(join(right, "cafe\u0301.txt"), "right\n");
+
+    const [folder, cafe] = await scan(left, right);
+    expect(folder).toMatchObject({ name: "Photos", rightName: "photos", status: "same" });
+    expect(folder.children).toMatchObject([
+      { rightName: "foo.txt", rightRelPath: "photos/foo.txt", status: "same" },
+    ]);
+    expect(cafe.status).toBe("different");
+
+    const { relPath, rightRelPath } = cafe;
+    const copied = await copyEntry({
+      leftRoot: left,
+      rightRoot: right,
+      relPath,
+      rightRelPath,
+      from: "left",
+    });
+    expect(copied).toEqual({ ok: true });
+    expect(readFileSync(join(right, "cafe\u0301.txt"), "utf8")).toBe("left\n");
+    expect((await compareEntries(left, right, ["Photos/Foo.txt"])).ok).toBe(false);
+  });
+
+  it("leaves them apart when one side has two candidates", async () => {
+    const { left, right } = scratch();
+    writeFileSync(join(left, "Foo"), "1");
+    writeFileSync(join(left, "FOO"), "2");
+    writeFileSync(join(right, "foo"), "1");
+    // A case-insensitive volume keeps only one of the two left names.
+    if (readdirSync(left).length < 2) return;
+    const rows = await scan(left, right);
+    expect(rows.map((n) => n.status).sort()).toEqual(["left-only", "left-only", "right-only"]);
+  });
+});
+
 describe("compare modes", () => {
   const at = (p: string, seconds: number) => utimesSync(p, seconds, seconds);
   const statusOf = async (mode: "contents" | "size-date" | "date", name: string) => {

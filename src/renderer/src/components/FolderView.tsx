@@ -216,7 +216,7 @@ export function FolderView(props: FolderViewProps) {
       <div className={`fcell${picked ? " picked" : ""}${entry.binary ? " binary" : ""}`}>
         <span className="fname" style={{ paddingLeft: depth * 16 }}>
           <span className="twisty">{isDir ? (open ? "▾" : "▸") : ""}</span>
-          {node.name}
+          {side === "right" ? (node.rightName ?? node.name) : node.name}
           {entry.kind === "dir" ? "/" : ""}
         </span>
         {entry.binary && (

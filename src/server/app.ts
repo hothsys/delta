@@ -191,6 +191,9 @@ export function createDeltaServer(options: ServerOptions): DeltaServer {
         leftRoot: str(b.leftRoot, "leftRoot"),
         rightRoot: str(b.rightRoot, "rightRoot"),
         relPath: str(b.relPath, "relPath"),
+        ...(b.rightRelPath !== undefined && {
+          rightRelPath: str(b.rightRelPath, "rightRelPath"),
+        }),
         ignoredFolderNames: readFolderIgnores(b.ignoredFolderNames),
         from: oneOf(b.from, "from", ["left", "right"]),
       };

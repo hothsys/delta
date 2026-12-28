@@ -165,6 +165,9 @@ export async function compareEntries(
         if (parts.length === 0)
           throw new Error("A compared folder itself can only be scanned again in full.");
         const clean = parts.join("/");
+        // Such a pair is keyed by one side's spelling: only a full scan pairs it right.
+        if ((await spelledOtherwise(leftRoot, parts)) || (await spelledOtherwise(rightRoot, parts)))
+          throw new Error(`${clean} is spelled another way too; scanning again.`);
         const lPath = inside(leftRoot, clean);
         const rPath = inside(rightRoot, clean);
         const name = parts[parts.length - 1];
@@ -216,6 +219,7 @@ async function compareDir(
   rightAbs: string | null,
   left?: Stat,
   right?: Stat,
+  rightRel: string = relPath,
 ): Promise<FolderNode> {
   checkCancelled(ctx);
   ctx.progress.current = relPath;
@@ -228,15 +232,17 @@ async function compareDir(
   const error = lList.error ?? rList.error;
   ctx.progress.entries += lEntries.size + rEntries.size;
   ctx.report();
-  const names = [...new Set([...lEntries.keys(), ...rEntries.keys()])];
   const children = await Promise.all(
-    names.map(async (n) => {
-      const li = lEntries.get(n);
-      const ri = rEntries.get(n);
-      const childRel = relPath ? `${relPath}/${n}` : n;
-      const lPath = li && leftAbs ? join(leftAbs, n) : null;
-      const rPath = ri && rightAbs ? join(rightAbs, n) : null;
-      return compareEntry(ctx, n, childRel, lPath, rPath, li, ri);
+    pairNames(lEntries, rEntries).map(async ([ln, rn]) => {
+      const li = ln === undefined ? undefined : lEntries.get(ln);
+      const ri = rn === undefined ? undefined : rEntries.get(rn);
+      const name = (ln ?? rn)!;
+      const childRel = relPath ? `${relPath}/${name}` : name;
+      const rightName = rn ?? name;
+      const childRight = rightRel ? `${rightRel}/${rightName}` : rightName;
+      const lPath = li && leftAbs ? join(leftAbs, name) : null;
+      const rPath = ri && rightAbs ? join(rightAbs, rightName) : null;
+      return compareEntry(ctx, name, childRel, lPath, rPath, li, ri, childRight);
     }),
   );
   children.sort(byKindThenName);
@@ -249,12 +255,63 @@ async function compareDir(
   return {
     name,
     relPath,
+    ...otherSide(name, relPath, rightRel, !!left && !!right),
     left: publicInfo(left),
     right: publicInfo(right),
     status,
     children,
     ...(error && { error }),
   };
+}
+
+/** How a name is matched when the sides spell it with another case or Unicode form. */
+const foldName = (name: string) => name.normalize("NFC").toLowerCase();
+
+/**
+ * Which names on the two sides are the same entry: exact matches first, then what is left
+ * over by case and Unicode form, only where each side has exactly one candidate.
+ */
+function pairNames(
+  left: ReadonlyMap<string, unknown>,
+  right: ReadonlyMap<string, unknown>,
+): [string | undefined, string | undefined][] {
+  const leftOver = (mine: ReadonlyMap<string, unknown>, other: ReadonlyMap<string, unknown>) => {
+    const byFold = new Map<string, string[]>();
+    for (const n of mine.keys())
+      if (!other.has(n)) byFold.set(foldName(n), [...(byFold.get(foldName(n)) ?? []), n]);
+    return byFold;
+  };
+  const rightOver = leftOver(right, left);
+  const lefts = leftOver(left, right);
+  const paired = new Set<string>();
+  const pairs: [string | undefined, string | undefined][] = [...left.keys()].map((n) => {
+    if (right.has(n)) return [n, n];
+    const mine = lefts.get(foldName(n))!;
+    const theirs = rightOver.get(foldName(n));
+    if (mine.length !== 1 || theirs?.length !== 1) return [n, undefined];
+    paired.add(theirs[0]);
+    return [n, theirs[0]];
+  });
+  for (const n of right.keys()) if (!left.has(n) && !paired.has(n)) pairs.push([undefined, n]);
+  return pairs;
+}
+
+/** The right side's own name and path, for a node where they differ. */
+function otherSide(name: string, relPath: string, rightRel: string, both: boolean) {
+  if (rightRel === relPath) return {};
+  const rightName = rightRel.slice(rightRel.lastIndexOf("/") + 1);
+  return { rightRelPath: rightRel, ...(both && rightName !== name && { rightName }) };
+}
+
+/** Whether something along `parts` under `root` is also there with another case or form. */
+async function spelledOtherwise(root: string, parts: string[]): Promise<boolean> {
+  let dir = root;
+  for (const part of parts) {
+    const names = await readdir(dir).catch(() => []);
+    if (names.some((n) => n !== part && foldName(n) === foldName(part))) return true;
+    dir = join(dir, part);
+  }
+  return false;
 }
 
 async function compareEntry(
@@ -265,17 +322,24 @@ async function compareEntry(
   rightAbs: string | null,
   left?: Stat,
   right?: Stat,
+  rightRel: string = relPath,
 ): Promise<FolderNode> {
   const isDir = (left ?? right)!.kind === "dir";
   if (left && right && left.kind !== right.kind) {
     // Show what is inside whichever side is a folder.
     const dir =
       left.kind === "dir"
-        ? await compareDir(ctx, name, relPath, leftAbs, null, left)
-        : await compareDir(ctx, name, relPath, null, rightAbs, undefined, right);
-    return { ...dir, left: publicInfo(left), right: publicInfo(right), status: "kind-mismatch" };
+        ? await compareDir(ctx, name, relPath, leftAbs, null, left, undefined, rightRel)
+        : await compareDir(ctx, name, relPath, null, rightAbs, undefined, right, rightRel);
+    return {
+      ...dir,
+      ...otherSide(name, relPath, rightRel, true),
+      left: publicInfo(left),
+      right: publicInfo(right),
+      status: "kind-mismatch",
+    };
   }
-  if (isDir) return compareDir(ctx, name, relPath, leftAbs, rightAbs, left, right);
+  if (isDir) return compareDir(ctx, name, relPath, leftAbs, rightAbs, left, right, rightRel);
 
   checkCancelled(ctx);
   const l = publicInfo(left);
@@ -311,6 +375,7 @@ async function compareEntry(
   return {
     name,
     relPath,
+    ...otherSide(name, relPath, rightRel, !!l && !!r),
     left: l,
     right: r,
     status,
@@ -562,8 +627,15 @@ export async function copyEntry(req: CopyRequest, options: CopyOptions = {}): Pr
       return { ok: false, message: "Ignored items are not copied." };
     const srcRoot = req.from === "left" ? req.leftRoot : req.rightRoot;
     const dstRoot = req.from === "left" ? req.rightRoot : req.leftRoot;
-    const src = inside(srcRoot, req.relPath);
-    const dst = inside(dstRoot, req.relPath);
+    // Each side keeps its own spelling of the name.
+    const rightRel = req.rightRelPath ?? req.relPath;
+    // It may differ from relPath only in spelling, never name another entry.
+    if (foldName(rightRel) !== foldName(req.relPath))
+      return { ok: false, message: `${rightRel} isn't the same entry as ${req.relPath}.` };
+    const [srcRel, dstRel] =
+      req.from === "left" ? [req.relPath, rightRel] : [rightRel, req.relPath];
+    const src = inside(srcRoot, srcRel);
+    const dst = inside(dstRoot, dstRel);
     await insideReally(dstRoot, dst);
     const [s, d] = await Promise.all([lstat(src).catch(() => null), lstat(dst).catch(() => null)]);
     if (!s) return { ok: false, message: `${req.relPath} no longer exists on the ${req.from}.` };
