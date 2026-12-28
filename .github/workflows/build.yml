@@ -1,6 +1,8 @@
 # Builds installers for macOS on its native runner.
 # Thin caller: the job body lives in hothsys/.github (reusable-build-electron.yml).
-# Runs on pushes to main and on demand; a release reuses the main build.
+# Builds on a push to main only while a release is pending: package.json names a
+# version that has no tag yet. The release reuses that main build. A manual run
+# always builds, for testing; a release never uses it.
 # Installers are attached as workflow artifacts kept for 14 days.
 name: Build
 
@@ -14,7 +16,27 @@ permissions:
   contents: read
 
 jobs:
+  release-pending:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: check
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          # An unreadable remote fails the job, so it can't pass as "no tag".
+          tagged=$(git ls-remote origin "refs/tags/v$version")
+          if [ -z "$tagged" ]; then build=true; else build=false; fi
+          echo "v$version tagged: ${tagged:-no}. Build: $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release-pending
+    if: github.event_name == 'workflow_dispatch' || needs.release-pending.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
