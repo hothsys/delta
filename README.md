@@ -8,6 +8,8 @@
 
 Delta shows two text files or two folders side by side and makes their differences easy to read, review and merge. Edit either side right in the comparison, copy changes across with one click, and save.
 
+![Two minified JSON files, each a single long line, then the same files after Prettify with their differences highlighted](docs/images/prettify.gif)
+
 ## Quick Start
 
 You need [Node.js](https://nodejs.org/) 22.12 or newer. Then, for the **browser version**:
