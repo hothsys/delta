@@ -12,7 +12,9 @@ Delta shows two text files or two folders side by side and makes their differenc
 
 ## Quick Start
 
-You need [Node.js](https://nodejs.org/) 22.12 or newer. Then, for the **browser version**:
+**Download for macOS (Apple silicon):** [Download Latest Release](https://github.com/hothsys/delta/releases/latest) (DMG or ZIP). The build is not notarized by Apple, so if macOS blocks the first launch, follow the first-launch steps in [Installing and running](docs/installing.md).
+
+To run from source instead, you need [Node.js](https://nodejs.org/) 22.12 or newer. Then, for the **browser version**:
 
 ```sh
 git clone <this repository's URL> delta
