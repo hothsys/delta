@@ -64,7 +64,7 @@ One thing differs from the desktop app: Cmd/Ctrl+W, T and N stay with the browse
 
 **Security:** the server listens on your computer only (`127.0.0.1`), never on the network, and accepts file requests only from Delta's own page, so other websites you visit can't reach your files through it. Like any local web app, it trusts programs already running on your computer.
 
-![The browser version, with its menu bar](images/browser.png)
+<img src="images/browser.png" width="838" alt="The browser version, with its menu bar">
 
 ## 3b. The desktop app from source
 

@@ -8,7 +8,7 @@
 
 Delta shows two text files or two folders side by side and makes their differences easy to read, review and merge. Edit either side right in the comparison, copy changes across with one click, and save.
 
-![Two minified JSON files, each a single long line, then the same files after Prettify with their differences highlighted](docs/images/prettify.gif)
+<img src="docs/images/prettify.webp" width="838" alt="Two minified JSON files, each a single long line, then the same files after Prettify with their differences highlighted">
 
 ## Quick Start
 
@@ -29,13 +29,13 @@ For the **desktop app** instead: `npm install`, then `npm start`.
 Both forms, updating and troubleshooting are covered in [Installing and running](docs/installing.md).
 
 ## Screenshots
-![The start screen](docs/images/start.png)
+<img src="docs/images/start.png" width="838" alt="The start screen">
 
-![Comparing two versions of a file](docs/images/files.png)
+<img src="docs/images/files.png" width="838" alt="Comparing two versions of a file">
 
-![The same comparison in the dark theme](docs/images/files-dark.png)
+<img src="docs/images/files-dark.png" width="838" alt="The same comparison in the dark theme">
 
-![Comparing two folders (dark theme)](docs/images/folders.png)
+<img src="docs/images/folders.png" width="838" alt="Comparing two folders (dark theme)">
 
 ## Documentation
 

@@ -6,8 +6,12 @@
 // It copies the demo project (docs/screenshots/demo) to a short temporary path, with fixed
 // file dates so the folder view shows the same times on every run, starts Delta's server with
 // throwaway settings and logs (your own are never touched), and drives a hidden window through
-// the scenes below. Images are 2160px wide (1080 at 2x) whatever screen this runs on. The window is kept narrow
-// so text stays readable when GitHub shrinks the pictures into the README column.
+// the scenes below, then through the Prettify animation (docs/images/prettify.webp).
+//
+// It runs on macOS only, so the pictures show the fonts and text rendering users see, and needs
+// img2webp ("brew install webp"). The Screenshots workflow runs it on a GitHub Mac runner.
+// The window is laid out 1080px wide, where the toolbar fits on one row, and rendered straight
+// to 1676px, twice the 838px README column, so the browser doesn't resample it unevenly.
 //
 // To add a screenshot, add a scene: a file name, a theme, and the steps that set up the view.
 
@@ -35,6 +39,11 @@ const SERVER = join(ROOT, "dist/app/server/index.js");
 const OUT = join(ROOT, "docs/images");
 const WIDTH = 1080;
 const HEIGHT = 720;
+const OUT_WIDTH = 1676;
+const SCALE = OUT_WIDTH / WIDTH;
+/** The animation's window is shorter, and each frame is held this long (ms). */
+const ANIM_HEIGHT = 600;
+const HOLD = { minified: 2800, hover: 900, clicked: 700, pretty: 3000, next: 3500 };
 /** The demo's files all get this modified date, so the folder view looks the same every run. */
 const DEMO_DATE = new Date("2026-10-31T15:37:00");
 /** Where the demo is copied: short, since paths show in the pane headers and recent comparisons. */
@@ -176,9 +185,15 @@ function copyDemo() {
   for (const n of readdirSync(DEMO)) if (n !== MARKER) stamp(join(DEMO, n));
 }
 
-// Sharp text at 2x on any screen. The window still has to fit on the screen, which is checked below.
-app.commandLine.appendSwitch("force-device-scale-factor", "2");
-app.commandLine.appendSwitch("font-render-hinting", "none");
+if (process.platform !== "darwin") {
+  console.error("The README's screenshots are taken on macOS; see the Screenshots workflow.");
+  process.exit(1);
+}
+
+// Render at the size GitHub shows, on any screen, with the same colors on any display. The window
+// still has to fit on the screen, which is checked below.
+app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
+app.commandLine.appendSwitch("force-color-profile", "srgb");
 
 (async () => {
   copyDemo();
@@ -221,8 +236,7 @@ app.commandLine.appendSwitch("font-render-hinting", "none");
       width: WIDTH,
       height: HEIGHT,
       useContentSize: true,
-      // X11 servers only paint what is on the screen, so the window can't sit off it there.
-      x: process.platform === "linux" ? 0 : -10000,
+      x: -10000,
       y: 0,
       show: false,
       webPreferences: { backgroundThrottling: false },
@@ -288,6 +302,76 @@ app.commandLine.appendSwitch("font-render-hinting", "none");
       },
     };
 
+    /**
+     * A screen smaller than the window shrinks it, which squeezes the toolbar and lowers the
+     * resolution, so stop instead of writing that picture. A pixel either way is rounding.
+     */
+    const checkSize = (image, height) => {
+      const got = image.getSize();
+      if (Math.abs(got.width - OUT_WIDTH) > 1 || Math.abs(got.height - height * SCALE) > 1)
+        throw new Error(
+          `captured ${got.width}x${got.height}, not ${OUT_WIDTH}x${Math.round(height * SCALE)}: the screen may be too small for a ${WIDTH}x${height} window`,
+        );
+      return got;
+    };
+
+    /** The same two minified JSON files before and after Prettify, as a lossless animation. */
+    const animate = async () => {
+      for (const n of ["order-before.json", "order-after.json"])
+        cpSync(join(ROOT, "docs/screenshots/prettify", n), join(DEMO, n));
+      win.setContentSize(WIDTH, ANIM_HEIGHT);
+      sceneTheme = "light";
+      await helpers.open(join(DEMO, "order-before.json"), join(DEMO, "order-after.json"));
+      const frames = [];
+      const shot = async (name) => {
+        await js(
+          `document.querySelectorAll('.stats .elapsed').forEach((e) => { if (/^\\d+ ms$/.test(e.textContent)) e.textContent = '1 ms'; }); true`,
+        );
+        win.webContents.invalidate();
+        await sleep(500);
+        const image = await win.webContents.capturePage();
+        checkSize(image, ANIM_HEIGHT);
+        const path = join(work, `${name}.png`);
+        writeFileSync(path, image.toPNG());
+        frames.push("-d", String(HOLD[name]), path);
+      };
+      const cursor = (visible) =>
+        js(
+          `document.getElementById('shot-cursor').style.display = '${visible ? "" : "none"}'; true`,
+        );
+      await shot("minified");
+      const p = await js(
+        `(() => { const r = document.querySelector('.prettify-button').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`,
+      );
+      // capturePage leaves out the pointer, so draw one.
+      await js(
+        `(() => { const d = document.createElement('div'); d.id = 'shot-cursor'; d.innerHTML = '<svg width="22" height="30" viewBox="0 0 22 30"><path d="M2 2 L2 24 L8 19 L12 28 L16 26 L12 17 L20 17 Z" fill="black" stroke="white" stroke-width="2"/></svg>'; d.style.cssText = 'position:fixed;z-index:99999;pointer-events:none;left:${p.x}px;top:${p.y}px'; document.body.append(d); return true; })()`,
+      );
+      win.webContents.sendInputEvent({ type: "mouseMove", ...p });
+      await shot("hover");
+      await cursor(false);
+      await helpers.click(".prettify-button");
+      await cursor(true);
+      await sleep(1500);
+      await shot("clicked");
+      await js(`document.getElementById('shot-cursor').remove(); true`);
+      win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 500 });
+      await shot("pretty");
+      for (let i = 0; i < 6; i++) {
+        await js(
+          `[...document.querySelectorAll('.toolbar button')].find((b) => /next/i.test((b.getAttribute('aria-label') || '') + (b.title || ''))).click(); true`,
+        );
+        await sleep(350);
+      }
+      await shot("next");
+      const r = spawnSync(
+        "img2webp",
+        ["-loop", "0", "-lossless", ...frames, "-o", join(OUT, "prettify.webp")],
+        { encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(`img2webp failed: ${r.error ?? r.stderr}`);
+    };
+
     mkdirSync(OUT, { recursive: true });
     const written = [];
     const unchanged = [];
@@ -304,17 +388,12 @@ app.commandLine.appendSwitch("font-render-hinting", "none");
       win.webContents.invalidate();
       await sleep(400);
       const image = await win.webContents.capturePage();
-      // A screen smaller than the window shrinks it, which squeezes the toolbar and lowers the
-      // resolution, so stop instead of writing that picture.
-      const got = image.getSize();
-      if (got.width !== WIDTH * 2 || got.height !== HEIGHT * 2)
-        throw new Error(
-          `captured ${got.width}x${got.height}, not ${WIDTH * 2}x${HEIGHT * 2}: the screen is too small for a ${WIDTH}x${HEIGHT} window`,
-        );
+      const got = checkSize(image, HEIGHT);
       const scale = got.width / WIDTH;
       const top = Math.round((crop.top ?? 0) * scale);
-      const height = Math.round(
-        (crop.height ?? image.getSize().height / scale - (crop.top ?? 0)) * scale,
+      const height = Math.min(
+        got.height - top,
+        Math.round((crop.height ?? got.height / scale - (crop.top ?? 0)) * scale),
       );
       const png = image.crop({ x: 0, y: top, width: image.getSize().width, height }).toPNG();
       const path = join(OUT, scene.name);
@@ -325,6 +404,10 @@ app.commandLine.appendSwitch("font-render-hinting", "none");
       writeFileSync(path, png);
       const size = nativeImage.createFromBuffer(png).getSize();
       written.push(`${scene.name} (${size.width}x${size.height})`);
+    }
+    if (!only.length) {
+      await animate();
+      written.push("prettify.webp");
     }
     console.log(
       written.length ? `Updated in docs/images: ${written.join(", ")}` : "No screenshot changed.",
