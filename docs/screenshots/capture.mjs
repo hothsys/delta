@@ -6,7 +6,8 @@
 // It copies the demo project (docs/screenshots/demo) to a short temporary path, with fixed
 // file dates so the folder view shows the same times on every run, starts Delta's server with
 // throwaway settings and logs (your own are never touched), and drives a hidden window through
-// the scenes below. Images are 2800px wide (1400 at 2x) whatever screen this runs on.
+// the scenes below. Images are 2160px wide (1080 at 2x) whatever screen this runs on. The window is kept narrow
+// so text stays readable when GitHub shrinks the pictures into the README column.
 //
 // To add a screenshot, add a scene: a file name, a theme, and the steps that set up the view.
 
@@ -32,8 +33,8 @@ const { app, BrowserWindow, nativeImage } = electron;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SERVER = join(ROOT, "dist/app/server/index.js");
 const OUT = join(ROOT, "docs/images");
-const WIDTH = 1400;
-const HEIGHT = 909;
+const WIDTH = 1080;
+const HEIGHT = 720;
 /** The demo's files all get this modified date, so the folder view looks the same every run. */
 const DEMO_DATE = new Date("2026-10-31T15:37:00");
 /** Where the demo is copied: short, since paths show in the pane headers and recent comparisons. */
