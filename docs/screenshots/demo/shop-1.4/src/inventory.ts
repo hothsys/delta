@@ -1,32 +1,32 @@
 import { Item, Warehouse } from './models';
 import { logger } from './logger';
 
-// Inventory service: tracks stock levels across warehouses.
+// Tracks stock levels across warehouses.
 export class InventoryService {
   private readonly stock = new Map<string, number>();
   private readonly warehouses: Warehouse[] = [];
 
-  constructor(private readonly maxPerItem: number) {}
+  constructor(private readonly max: number) {}
 
   addWarehouse(w: Warehouse): void {
     this.warehouses.push(w);
     logger.info('Added warehouse ' + w.name);
   }
 
-  receive(item: Item, quantity: number): void {
-    if (quantity <= 0) {
-      throw new Error('Quantity must be positive');
+  receive(item: Item, qty: number): void {
+    if (qty <= 0) {
+      throw new Error('Quantity too low');
     }
     const current = this.stock.get(item.sku) ?? 0;
-    this.stock.set(item.sku, current + quantity);
+    this.stock.set(item.sku, current + qty);
   }
 
-  ship(item: Item, quantity: number): boolean {
+  ship(item: Item, qty: number): boolean {
     const current = this.stock.get(item.sku) ?? 0;
-    if (current < quantity) {
+    if (current < qty) {
       return false;
     }
-    this.stock.set(item.sku, current - quantity);
+    this.stock.set(item.sku, current - qty);
     return true;
   }
 
