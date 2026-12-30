@@ -175,8 +175,9 @@ function copyDemo() {
   for (const n of readdirSync(DEMO)) if (n !== MARKER) stamp(join(DEMO, n));
 }
 
-// Sharp, same-size images on any screen.
+// Sharp text at 2x on any screen. The window still has to fit on the screen, which is checked below.
 app.commandLine.appendSwitch("force-device-scale-factor", "2");
+app.commandLine.appendSwitch("font-render-hinting", "none");
 
 (async () => {
   copyDemo();
@@ -219,13 +220,21 @@ app.commandLine.appendSwitch("force-device-scale-factor", "2");
       width: WIDTH,
       height: HEIGHT,
       useContentSize: true,
-      x: -10000,
+      // X11 servers only paint what is on the screen, so the window can't sit off it there.
+      x: process.platform === "linux" ? 0 : -10000,
       y: 0,
       show: false,
       webPreferences: { backgroundThrottling: false },
     });
     // Shown (off-screen, without focus) so it paints every change, as a real window does.
     win.showInactive();
+    // The desktop app is Mac-only, so shortcuts read as they do on a Mac wherever this runs.
+    await win.loadURL("about:blank"); // the override needs a page to attach to
+    win.webContents.debugger.attach();
+    await win.webContents.debugger.sendCommand("Emulation.setUserAgentOverride", {
+      userAgent: win.webContents.getUserAgent(),
+      platform: "MacIntel",
+    });
     const js = (s) => win.webContents.executeJavaScript(s);
     /** The theme of the scene being set up, applied as soon as its page opens. */
     let sceneTheme = "light";
@@ -294,7 +303,14 @@ app.commandLine.appendSwitch("force-device-scale-factor", "2");
       win.webContents.invalidate();
       await sleep(400);
       const image = await win.webContents.capturePage();
-      const scale = image.getSize().width / WIDTH;
+      // A screen smaller than the window shrinks it, which squeezes the toolbar and lowers the
+      // resolution, so stop instead of writing that picture.
+      const got = image.getSize();
+      if (got.width !== WIDTH * 2 || got.height !== HEIGHT * 2)
+        throw new Error(
+          `captured ${got.width}x${got.height}, not ${WIDTH * 2}x${HEIGHT * 2}: the screen is too small for a ${WIDTH}x${HEIGHT} window`,
+        );
+      const scale = got.width / WIDTH;
       const top = Math.round((crop.top ?? 0) * scale);
       const height = Math.round(
         (crop.height ?? image.getSize().height / scale - (crop.top ?? 0)) * scale,
@@ -318,7 +334,8 @@ app.commandLine.appendSwitch("force-device-scale-factor", "2");
     console.error("\nScreenshots failed:", err.stack ?? err);
   } finally {
     server.kill();
-    rmSync(work, { recursive: true, force: true });
+    // The server may still be writing its log as it stops, hence the retries.
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     app.exit(code);
   }
 })();
