@@ -190,9 +190,7 @@ if (process.platform !== "darwin") {
   process.exit(1);
 }
 
-// Render at the size GitHub shows, on any screen, with the same colors on any display. The window
-// still has to fit on the screen, which is checked below.
-app.commandLine.appendSwitch("force-device-scale-factor", String(SCALE));
+// The same colors on any display.
 app.commandLine.appendSwitch("force-color-profile", "srgb");
 
 (async () => {
@@ -251,6 +249,35 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
       platform: "MacIntel",
     });
     const js = (s) => win.webContents.executeJavaScript(s);
+    const cdp = (method, params) => win.webContents.debugger.sendCommand(method, params);
+    /**
+     * Lays the page out at this size and renders it at SCALE, whatever the screen's size and
+     * scale: a GitHub Mac runner's screen is 1024px wide, narrower than the window.
+     */
+    let viewHeight = HEIGHT;
+    const viewport = async (height) => {
+      viewHeight = height;
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: WIDTH,
+        height,
+        deviceScaleFactor: SCALE,
+        mobile: false,
+      });
+    };
+    await viewport(HEIGHT);
+    const mouse = (type, { x, y }, extra) =>
+      cdp("Input.dispatchMouseEvent", { type, x, y, ...extra });
+    /** A picture of the page. A pixel either way in its size is rounding. */
+    const capture = async () => {
+      const { data } = await cdp("Page.captureScreenshot", { format: "png" });
+      const image = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+      const got = image.getSize();
+      if (Math.abs(got.width - OUT_WIDTH) > 1 || Math.abs(got.height - viewHeight * SCALE) > 1)
+        throw new Error(
+          `captured ${got.width}x${got.height}, not ${OUT_WIDTH}x${Math.round(viewHeight * SCALE)}`,
+        );
+      return image;
+    };
     /** The theme of the scene being set up, applied as soon as its page opens. */
     let sceneTheme = "light";
     const helpers = {
@@ -277,9 +304,9 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
           `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + ${dx ?? "r.width / 2"}), y: Math.round(r.top + r.height / 2) }; })()`,
         );
         if (!p) throw new Error(`nothing matches ${selector}`);
-        win.webContents.sendInputEvent({ type: "mouseMove", ...p });
-        win.webContents.sendInputEvent({ type: "mouseDown", ...p, button: "left", clickCount: 1 });
-        win.webContents.sendInputEvent({ type: "mouseUp", ...p, button: "left", clickCount: 1 });
+        await mouse("mouseMoved", p);
+        await mouse("mousePressed", p, { button: "left", clickCount: 1 });
+        await mouse("mouseReleased", p, { button: "left", clickCount: 1 });
         await sleep(300);
       },
       async clickLine(side, line) {
@@ -302,24 +329,11 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
       },
     };
 
-    /**
-     * A screen smaller than the window shrinks it, which squeezes the toolbar and lowers the
-     * resolution, so stop instead of writing that picture. A pixel either way is rounding.
-     */
-    const checkSize = (image, height) => {
-      const got = image.getSize();
-      if (Math.abs(got.width - OUT_WIDTH) > 1 || Math.abs(got.height - height * SCALE) > 1)
-        throw new Error(
-          `captured ${got.width}x${got.height}, not ${OUT_WIDTH}x${Math.round(height * SCALE)}: the screen may be too small for a ${WIDTH}x${height} window`,
-        );
-      return got;
-    };
-
     /** The same two minified JSON files before and after Prettify, as a lossless animation. */
     const animate = async () => {
       for (const n of ["order-before.json", "order-after.json"])
         cpSync(join(ROOT, "docs/screenshots/prettify", n), join(DEMO, n));
-      win.setContentSize(WIDTH, ANIM_HEIGHT);
+      await viewport(ANIM_HEIGHT);
       sceneTheme = "light";
       await helpers.open(join(DEMO, "order-before.json"), join(DEMO, "order-after.json"));
       const frames = [];
@@ -329,8 +343,7 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
         );
         win.webContents.invalidate();
         await sleep(500);
-        const image = await win.webContents.capturePage();
-        checkSize(image, ANIM_HEIGHT);
+        const image = await capture();
         const path = join(work, `${name}.png`);
         writeFileSync(path, image.toPNG());
         frames.push("-d", String(HOLD[name]), path);
@@ -343,11 +356,11 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
       const p = await js(
         `(() => { const r = document.querySelector('.prettify-button').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`,
       );
-      // capturePage leaves out the pointer, so draw one.
+      // A screenshot has no pointer, so draw one.
       await js(
         `(() => { const d = document.createElement('div'); d.id = 'shot-cursor'; d.innerHTML = '<svg width="22" height="30" viewBox="0 0 22 30"><path d="M2 2 L2 24 L8 19 L12 28 L16 26 L12 17 L20 17 Z" fill="black" stroke="white" stroke-width="2"/></svg>'; d.style.cssText = 'position:fixed;z-index:99999;pointer-events:none;left:${p.x}px;top:${p.y}px'; document.body.append(d); return true; })()`,
       );
-      win.webContents.sendInputEvent({ type: "mouseMove", ...p });
+      await mouse("mouseMoved", p);
       await shot("hover");
       await cursor(false);
       await helpers.click(".prettify-button");
@@ -355,7 +368,7 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
       await sleep(1500);
       await shot("clicked");
       await js(`document.getElementById('shot-cursor').remove(); true`);
-      win.webContents.sendInputEvent({ type: "mouseMove", x: 5, y: 500 });
+      await mouse("mouseMoved", { x: 5, y: 500 });
       await shot("pretty");
       for (let i = 0; i < 6; i++) {
         await js(
@@ -387,8 +400,8 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
       // Settle, then capture.
       win.webContents.invalidate();
       await sleep(400);
-      const image = await win.webContents.capturePage();
-      const got = checkSize(image, HEIGHT);
+      const image = await capture();
+      const got = image.getSize();
       const scale = got.width / WIDTH;
       const top = Math.round((crop.top ?? 0) * scale);
       const height = Math.min(
