@@ -89,6 +89,8 @@ const scenes = [
     async run(s) {
       await s.open(...files(DEMO));
       await s.click(".menubar-title:nth-child(3)"); // View
+      // Off the menu bar: a redraw can otherwise hover the title next door and open that menu.
+      await s.rest();
       return { top: 0, height: 520 };
     },
   },
@@ -309,6 +311,8 @@ app.commandLine.appendSwitch("force-color-profile", "srgb");
         await mouse("mouseReleased", p, { button: "left", clickCount: 1 });
         await sleep(300);
       },
+      /** Parks the pointer on nothing that reacts to it. */
+      rest: () => mouse("mouseMoved", { x: 5, y: 500 }),
       async clickLine(side, line) {
         await js(
           `(() => { const r = [...document.querySelectorAll('.pane-${side} .row')].find((r) => r.querySelector('.ln')?.textContent === '${line}'); r.dataset.shot = '1'; return true; })()`,
