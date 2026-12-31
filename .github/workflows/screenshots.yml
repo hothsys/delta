@@ -1,0 +1,35 @@
+# Retakes the README's screenshots on macOS, so they show the fonts and text rendering users see.
+# Runs when the screenshot script or its demo files change, or by hand. It only uploads the
+# pictures: commit the ones that changed from the artifact.
+name: Screenshots
+
+on:
+  pull_request:
+    paths:
+      - "docs/screenshots/**"
+      - ".github/workflows/screenshots.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: brew install webp
+      - run: npm ci
+      - run: npm run screenshots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: docs/images
+          retention-days: 7

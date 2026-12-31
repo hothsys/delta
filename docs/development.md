@@ -12,7 +12,7 @@ npm run web:dev    # the browser version with hot reload
 | `npm run web:dev` | Run the browser version in development mode |
 | `npm test` | Run the unit tests |
 | `npm run test:e2e` | Build, then run end-to-end checks of the browser version in a real page |
-| `npm run screenshots` | Build, then retake the README's screenshots (`docs/images`); `npm run screenshots -- start.png` retakes just one. Only images that actually changed are rewritten |
+| `npm run screenshots` | Build, then retake the README's screenshots and animation (`docs/images`). macOS only, needs `brew install webp`; the Screenshots workflow does it on a GitHub Mac runner. `npm run screenshots -- start.png` retakes just one. Only images that actually changed are rewritten |
 | `npm run typecheck` | Type-check the whole project |
 | `npm run build` | Build the app into `dist/app/` |
 | `npm start` | Build and run the desktop app |
