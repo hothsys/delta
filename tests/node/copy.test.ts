@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -252,26 +251,47 @@ describe("copying (parallel, staged, cancellable)", () => {
     expect(noStaging(right)).toBe(true);
   });
 
-  it("copies a tree of many small files faster than one file at a time", async () => {
-    const { left, right, base } = roots();
-    bigTree(join(left, "many"), 2000);
-    // Warm the cache so both runs read the same way.
-    cpSync(join(left, "many"), join(base, "warm"), { recursive: true });
-    let t = performance.now();
-    await fs.cp(join(left, "many"), join(base, "sequential"), {
-      recursive: true,
-      preserveTimestamps: true,
-      verbatimSymlinks: true,
-    });
-    const sequential = performance.now() - t;
-    t = performance.now();
-    expect(
-      await copyEntry({ leftRoot: left, rightRoot: right, relPath: "many", from: "left" }),
-    ).toEqual({ ok: true });
-    const parallel = performance.now() - t;
-    expect(existsSync(join(right, "many", "d39", "s2"))).toBe(true);
-    // Typically 3 to 5 times faster, but a busy runner can even the two out. Only fail when the
-    // parallel copy is clearly slower.
-    expect(parallel).toBeLessThan(sequential * 1.5);
-  }, 60000);
+  it("copies several files at once, never more than the parallel limit", async () => {
+    const { left, right } = roots();
+    bigTree(join(left, "many"), 200);
+    // Count copies in flight instead of timing them: a wall-clock comparison against a
+    // sequential copy depends on runner speed and load, so it failed intermittently even
+    // though the copy itself was parallel. Holding each copy briefly lets every worker
+    // start before the first one finishes, whatever the machine's speed.
+    const copyFile = (await vi.importActual<typeof fs>("node:fs/promises")).copyFile;
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const instrumented = vi
+      .mocked(fs.copyFile)
+      .mockImplementation(async (from, to, mode) => {
+        inFlight++;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return await copyFile(from, to, mode);
+        } finally {
+          inFlight--;
+        }
+      });
+    try {
+      expect(
+        await copyEntry({ leftRoot: left, rightRoot: right, relPath: "many", from: "left" }),
+      ).toEqual({ ok: true });
+    } finally {
+      instrumented.mockRestore();
+    }
+    // COPY_PARALLEL in src/node/folders.ts is 16: all 16 workers start, and no more.
+    // A sequential copy would peak at 1 and fail the first assertion.
+    expect(mostInFlight).toBeGreaterThan(1);
+    expect(mostInFlight).toBe(16);
+    const copied = readdirSync(join(right, "many"), { recursive: true }).filter((n) =>
+      String(n).endsWith(".txt"),
+    );
+    expect(copied.length).toBe(200);
+    expect(readFileSync(join(right, "many", "d39", "s1", "f199.txt"), "utf8")).toBe(
+      "file 199\n".repeat(50),
+    );
+    expect(existsSync(join(right, "many", "large.bin"))).toBe(true);
+    expect(noStaging(right)).toBe(true);
+  });
 });
