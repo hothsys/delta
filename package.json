@@ -2,7 +2,7 @@
   "name": "delta",
   "productName": "Delta",
   "version": "0.5.0",
-  "description": "A cross-platform desktop diff and merge tool inspired by Beyond Compare",
+  "description": "A cross-platform desktop diff and merge tool",
   "license": "MIT",
   "private": true,
   "type": "module",
