@@ -35,32 +35,28 @@ afterAll(() => {
 });
 
 describe("copying a tree of 2000 small files", () => {
-  it(
-    "copyEntry against a sequential fs.cp",
-    async ({ bench }) => {
-      await bench.compare(
-        bench("copyEntry (16 files at a time, staged)", async () => {
-          const right = join(base, `R${run++}`);
-          mkdirSync(right);
-          const result = await copyEntry({
-            leftRoot: left,
-            rightRoot: right,
-            relPath: "many",
-            from: "left",
-          });
-          if (!result.ok) throw new Error(result.message);
-        }),
-        bench("fs.cp (sequential tree walk)", async () => {
-          await fs.cp(join(left, "many"), join(base, `sequential${run++}`), {
-            recursive: true,
-            preserveTimestamps: true,
-            verbatimSymlinks: true,
-          });
-        }),
-        // Each iteration copies the whole tree, so a handful of samples is plenty.
-        { iterations: 8, warmupIterations: 2, time: 0, warmupTime: 0 },
-      );
-    },
-    180000,
-  );
+  it("copyEntry against a sequential fs.cp", async ({ bench }) => {
+    await bench.compare(
+      bench("copyEntry (16 files at a time, staged)", async () => {
+        const right = join(base, `R${run++}`);
+        mkdirSync(right);
+        const result = await copyEntry({
+          leftRoot: left,
+          rightRoot: right,
+          relPath: "many",
+          from: "left",
+        });
+        if (!result.ok) throw new Error(result.message);
+      }),
+      bench("fs.cp (sequential tree walk)", async () => {
+        await fs.cp(join(left, "many"), join(base, `sequential${run++}`), {
+          recursive: true,
+          preserveTimestamps: true,
+          verbatimSymlinks: true,
+        });
+      }),
+      // Each iteration copies the whole tree, so a handful of samples is plenty.
+      { iterations: 8, warmupIterations: 2, time: 0, warmupTime: 0 },
+    );
+  }, 180000);
 });

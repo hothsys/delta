@@ -261,18 +261,16 @@ describe("copying (parallel, staged, cancellable)", () => {
     const copyFile = (await vi.importActual<typeof fs>("node:fs/promises")).copyFile;
     let inFlight = 0;
     let mostInFlight = 0;
-    const instrumented = vi
-      .mocked(fs.copyFile)
-      .mockImplementation(async (from, to, mode) => {
-        inFlight++;
-        mostInFlight = Math.max(mostInFlight, inFlight);
-        try {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          return await copyFile(from, to, mode);
-        } finally {
-          inFlight--;
-        }
-      });
+    const instrumented = vi.mocked(fs.copyFile).mockImplementation(async (from, to, mode) => {
+      inFlight++;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return await copyFile(from, to, mode);
+      } finally {
+        inFlight--;
+      }
+    });
     try {
       expect(
         await copyEntry({ leftRoot: left, rightRoot: right, relPath: "many", from: "left" }),
