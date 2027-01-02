@@ -139,6 +139,28 @@ const server = spawn(
   { env, stdio: ["ignore", "pipe", "pipe"] },
 );
 server.stderr.on("data", (d) => appendFileSync(join(T, "server.log"), d));
+// Resolves on "close", after the stdio pipes drain, so no stderr append can recreate
+// server.log once this settles. Tracked from spawn: by cleanup time the event may
+// already have fired, and a listener attached then would wait forever.
+const serverClosed = new Promise((resolve) => server.once("close", resolve));
+
+/**
+ * Stops the server and waits until it is really gone. kill() only sends the signal:
+ * removing the temp folder straight after raced a server still writing its log and
+ * settings there, and the resulting ENOTEMPTY left Electron hanging (#234).
+ */
+async function stopServer() {
+  if (server.exitCode !== null || server.signalCode !== null) return serverClosed;
+  server.kill();
+  const stopped = await Promise.race([
+    serverClosed.then(() => true),
+    sleep(5000).then(() => false),
+  ]);
+  if (!stopped) {
+    server.kill("SIGKILL");
+    await Promise.race([serverClosed, sleep(5000)]);
+  }
+}
 
 /** Launches Delta again with paths, as a user would; the running server takes them. Returns the URL. */
 function launch(...paths) {
@@ -2014,9 +2036,16 @@ async function writeFailureEvidence() {
     retainFailureEvidence("suite stopped");
     console.error("\nStopped:", err.stack ?? err);
   } finally {
-    await writeFailureEvidence();
-    server.kill();
-    rmSync(T, { recursive: true, force: true });
-    app.exit(code);
+    try {
+      await writeFailureEvidence();
+      await stopServer();
+      rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (err) {
+      // Cleanup failing must not mask the suite result or leave Electron hanging
+      // until the job limit: report it and still exit with the real code (#234).
+      console.warn(`E2E cleanup failed, ${T} may remain:`, err);
+    } finally {
+      app.exit(code);
+    }
   }
 })();
